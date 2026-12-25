@@ -142,6 +142,17 @@ See [the disabled one](story:forms-button--disabled) or [everything](docs:forms-
 
 A page that names a story that does not exist fails the build.
 
+### A website of your stories
+
+`zbook build` writes the stories, docs, and pages to `zbook-site`, or to the directory after `--out`. Any host for
+static files can serve it, at any address. The same input gives the same files.
+
+Controls and search work there too: the stories are also compiled to WebAssembly, which a service worker calls.
+This needs HTTPS or localhost, and stories that compile for `wasm32-freestanding`. Without those, build with
+`--no-wasm`, which leaves controls and search out.
+
+zbook replaces the whole output directory, but only one that it wrote or that is empty.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as

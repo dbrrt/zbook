@@ -36,6 +36,30 @@ pub fn addStories(b: *std.Build, options: StoriesOptions) void {
     module.addImport("zbook", zbook.module("zbook"));
     const exe = b.addExecutable(.{ .name = "zbook-stories", .root_module = module });
     b.step("zbook-stories", "Build the stories for zbook").dependOn(&b.addInstallArtifact(exe, .{}).step);
+
+    // The modules in `imports` are built for the target they were made for, so they are left as they are.
+    const wasm_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
+    const wasm_zbook = b.dependency(options.dependency, .{ .target = wasm_target, .optimize = .ReleaseSmall });
+    const wasm_module = b.createModule(.{
+        .root_source_file = files.add("zbook_wasm.zig",
+            \\const wasm = @import("site").wasm;
+            \\pub const panic = wasm.panic;
+            \\comptime {
+            \\    wasm.exportFor(@import("zbook_stories.zig").book);
+            \\}
+            \\
+        ),
+        .target = wasm_target,
+        .optimize = .ReleaseSmall,
+        .strip = true,
+        .imports = options.imports,
+    });
+    wasm_module.addImport("zbook", wasm_zbook.module("zbook"));
+    wasm_module.addImport("site", wasm_zbook.module("site"));
+    const wasm = b.addExecutable(.{ .name = "zbook-wasm", .root_module = wasm_module });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    b.step("zbook-wasm", "Build the stories for a static site").dependOn(&b.addInstallArtifact(wasm, .{}).step);
 }
 
 fn root(b: *std.Build, dir: []const u8, project: ?[]const u8) []const u8 {
@@ -143,6 +167,20 @@ pub fn build(b: *std.Build) void {
     });
     host_tests.addOptions("test_options", test_options);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "host", .root_module = host_tests })).step);
+
+    const examples = b.step("test-examples", "Check the examples, with Node where it is installed");
+    const out = b.addRunArtifact(host);
+    out.setCwd(b.path("examples"));
+    out.addArgs(&.{ "build", "--out" });
+    const static_site = out.addOutputDirectoryArg("site");
+    out.has_side_effects = true;
+    examples.dependOn(&out.step);
+    if (b.findProgram(&.{"node"}, &.{})) |node| {
+        const compare = b.addSystemCommand(&.{node});
+        compare.addFileArg(b.path("tests/wasm.mjs"));
+        compare.addDirectoryArg(static_site);
+        examples.dependOn(&compare.step);
+    } else |_| examples.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: comparing WebAssembly with the server needs Node." }).step);
 
     // Mistakes that must be refused by the compiler, with a message that says what is wrong.
     for ([_][2][]const u8{

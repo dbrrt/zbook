@@ -3,8 +3,22 @@
 const std = @import("std");
 const protocol = @import("zbook").protocol;
 const site = @import("site");
+const Renderer = @import("Renderer.zig");
 const Ast = std.zig.Ast;
 const Node = Ast.Node.Index;
+
+/// Asks a renderer for its index, and describes and checks it.
+pub fn load(arena: std.mem.Allocator, renderer: *Renderer) error{OutOfMemory}!union(enum) { index: protocol.Index, problem: []const u8 } {
+    const index = switch (try renderer.ask(arena, .{ .list = .{} })) {
+        .answer => |answer| switch (answer) {
+            .index => |index| try describe(arena, index),
+            .failure => |f| return .{ .problem = f.message },
+            else => return .{ .problem = Renderer.explain(error.BadAnswer) },
+        },
+        .problem => |p| return .{ .problem = try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output }) },
+    };
+    return if (try missingStory(arena, index)) |message| .{ .problem = message } else .{ .index = index };
+}
 
 /// Returns `index` with its stories in the order of the sidebar and with their descriptions and source.
 /// The sources themselves are left out.

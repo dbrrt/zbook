@@ -37,6 +37,7 @@
   const box = document.querySelector("#search input");
   let search_turn = 0;
   const search = async () => {
+    if (!box) return;
     const turn = ++search_turn;
     // The next page starts with the same search.
     sessionStorage.setItem("zbook:search", box.value);
@@ -45,17 +46,17 @@
       if (turn === search_turn) list(next);
     } catch {}
   };
-  if (!box.value && (box.value = sessionStorage.getItem("zbook:search") ?? "")) search();
+  if (box && !box.value && (box.value = sessionStorage.getItem("zbook:search") ?? "")) search();
 
   const show = (next) => {
     const before = groups(document);
     for (const [name, group] of groups(next)) if (before.has(name)) group.open = before.get(name).open;
     list(next);
-    if (box.value) search();
+    if (box?.value) search();
     swap(next, "main > header");
     document.title = next.title;
-    const live = "script[data-revision]";
-    document.querySelector(live).dataset.revision = next.querySelector(live).dataset.revision;
+    const live = document.querySelector("script[data-revision]");
+    if (live) live.dataset.revision = next.querySelector("script[data-revision]").dataset.revision;
   };
 
   document.addEventListener("zbook:changed", (event) => {
@@ -117,7 +118,7 @@
     search();
   });
 
-  box.form.addEventListener("submit", (event) => {
+  box?.form.addEventListener("submit", (event) => {
     event.preventDefault();
     // The list may still be that of an earlier word.
     search().then(() => document.querySelector("#stories li a")?.click());
@@ -129,7 +130,7 @@
     links[at < 0 ? 0 : at + by]?.click();
   };
   const keys = {
-    "/": () => box.select(),
+    "/": () => box?.select(),
     j: () => step(1),
     k: () => step(-1),
     r: () => document.querySelector("#view > header a")?.click(),
@@ -138,7 +139,7 @@
   };
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (event.target === box && event.key === "Escape" && !box.value) return box.blur();
+    if (box && event.target === box && event.key === "Escape" && !box.value) return box.blur();
     if (event.target.matches("input:not([type=checkbox], [type=radio]), textarea, select") || !Object.hasOwn(keys, event.key)) return;
     event.preventDefault();
     keys[event.key]();

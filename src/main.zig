@@ -1,6 +1,7 @@
 const std = @import("std");
 const zbook = @import("zbook");
 const Workshop = @import("host/Workshop.zig");
+const exporting = @import("host/export.zig");
 const project = @import("host/project.zig");
 const server = @import("host/server.zig");
 const scaffold = @import("scaffold.zig");
@@ -12,6 +13,9 @@ const usage =
     \\      --zbook <path>   Use a local copy of zbook instead of downloading it
     \\  dev                Show the stories in this project in the browser, and rebuild on changes
     \\      --port <number>  Default: 6006
+    \\  build              Write the stories as a website for any static host
+    \\      --out <path>     Default: zbook-site
+    \\      --no-wasm        Leave out controls and search, which need WebAssembly
     \\  help               Show this text
     \\
 ;
@@ -21,6 +25,7 @@ pub fn main(init: std.process.Init) !void {
     const command = if (args.len > 1) args[1] else "help";
     const rest = args[@min(2, args.len)..];
     if (std.mem.eql(u8, command, "dev")) return dev(init, rest);
+    if (std.mem.eql(u8, command, "build")) return build(init, rest);
     if (std.mem.eql(u8, command, "init")) return start(init, rest);
     if (std.mem.eql(u8, command, "help") or std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h"))
         return std.Io.File.stdout().writeStreamingAll(init.io, usage);
@@ -82,6 +87,33 @@ fn dev(init: std.process.Init, args: []const [:0]const u8) !void {
     };
 }
 
+fn build(init: std.process.Init, args: []const [:0]const u8) !void {
+    var options: exporting.Options = .{ .out = "zbook-site", .interactive = true };
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--no-wasm")) {
+            options.interactive = false;
+        } else if (std.mem.eql(u8, args[i], "--out")) {
+            i += 1;
+            options.out = if (i < args.len) args[i] else fail("--out needs a path.", .{});
+        } else fail("zbook build does not know \"{s}\".", .{args[i]});
+    }
+    buildStep(init, "zbook-stories", "The stories did not build.");
+    if (options.interactive) buildStep(init, "zbook-wasm", "The stories did not build for WebAssembly, which controls and search on a static site need. To leave those out, use --no-wasm.");
+    const count = exporting.run(init.gpa, init.io, options) catch |e| switch (e) {
+        error.NotOurs => fail("\"{s}\" has files that zbook did not write, so nothing was changed. Choose another directory with --out.", .{options.out}),
+        error.Failed => std.process.exit(1),
+        else => return e,
+    };
+    std.debug.print("Wrote {d} {s} to {s}.\n", .{ count, if (count == 1) "story" else "stories", options.out });
+}
+
+fn buildStep(init: std.process.Init, step: []const u8, failure: []const u8) void {
+    std.debug.print("Building {s}...\n", .{step});
+    const result = project.build(init.gpa, init.io, step) catch |e| fail("{s} {t}", .{ failure, e });
+    if (result == .failed) fail("{s}\n{s}", .{ result.failed, failure });
+}
+
 fn portInUse(port: u16) noreturn {
     fail("Port {d} is in use. Choose another with --port.", .{port});
 }
@@ -119,7 +151,7 @@ const Watcher = struct {
 
     fn rebuild(w: *Watcher) !void {
         std.debug.print("Building the stories...\n", .{});
-        switch (try project.build(w.gpa, w.io)) {
+        switch (try project.build(w.gpa, w.io, "zbook-stories")) {
             .built => try w.workshop.load(project.stories_program),
             .failed => |messages| {
                 defer w.gpa.free(messages);

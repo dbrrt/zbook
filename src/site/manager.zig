@@ -44,6 +44,10 @@ pub const Page = struct {
 
     /// The address of a page of this kind. Every address with an id is made here.
     pub fn link(page: Page, comptime kind: []const u8, id: []const u8, view: View) error{OutOfMemory}![]const u8 {
+        if (page.links.variants) |v| {
+            const query = try std.fmt.allocPrint(page.arena, "{f}", .{view});
+            if (query.len > 0) return v.link(page.links, try std.fmt.allocPrint(page.arena, "/" ++ kind ++ "/{s}", .{id}), query[1..]);
+        }
         return std.fmt.allocPrint(page.arena, "{s}" ++ kind ++ "/{s}{s}{f}", .{ page.links.root, id, page.links.tail, view });
     }
 
@@ -97,8 +101,10 @@ pub fn script(h: *Html, links: Links, name: []const u8) Html.Error!void {
     try h.out.print("_zbook/{s}\"></script>", .{name});
 }
 
-/// Reloads the page when `revision` is no longer the newest.
+/// Reloads the page when `revision` is no longer the newest. A static site has no revision; there, this
+/// starts what answers for the server.
 pub fn liveScript(h: *Html, links: Links, revision: []const u8) Html.Error!void {
+    if (revision.len == 0) return if (links.interactive) script(h, links, "static.js");
     try h.out.writeAll("<script defer data-revision=\"");
     try zbook.escape(h.out, revision);
     try h.out.writeAll("\" src=\"");
@@ -127,11 +133,13 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     if (page.book.brand.logo) |logo| try h.open("img", .{ .src = try std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, logo }), .alt = "" });
     try h.text(page.book.brand.name);
     try h.close("strong");
-    try h.open("search", .{});
-    try h.open("form", .{ .id = "search", .action = try std.fmt.allocPrint(page.arena, "{s}search{s}", .{ page.links.root, page.links.tail }) });
-    try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Search", .@"aria-label" = "Search stories", .autocomplete = "off" });
-    try h.close("form");
-    try h.close("search");
+    if (page.links.interactive) {
+        try h.open("search", .{});
+        try h.open("form", .{ .id = "search", .action = try std.fmt.allocPrint(page.arena, "{s}search{s}", .{ page.links.root, page.links.tail }) });
+        try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Search", .@"aria-label" = "Search stories", .autocomplete = "off" });
+        try h.close("form");
+        try h.close("search");
+    }
     const found = try search.find(page.arena, page.book.stories, page.query);
     try h.open("div", .{ .id = "stories" });
     try sidebar(&h, page, found);
@@ -176,9 +184,9 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.open("h1", .{});
             try h.print("{s} / {s}", .{ s.title, s.name });
             try h.close("h1");
-            for (page.book.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
-            for (canvas.tools) |t| try choice(&h, page, "view", t, page.view.tool(t.name) orelse canvas.default(t, s.canvas));
-            try h.element("button", .{ .form = "view" }, "Apply");
+            if (page.links.interactive) for (page.book.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
+            if (page.links.interactive) for (canvas.tools) |t| try choice(&h, page, "view", t, page.view.tool(t.name) orelse canvas.default(t, s.canvas));
+            if (page.links.interactive) try h.element("button", .{ .form = "view" }, "Apply");
             try h.open("a", .{ .href = preview, .target = "_blank" });
             try h.text("Open preview");
             try h.close("a");
@@ -390,6 +398,7 @@ fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
 
 /// A form that works by itself: sending it opens the story's address with the new arguments.
 fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
+    if (!page.links.interactive) return h.element("p", .{ .class = "note" }, "This copy of the site was built without controls.");
     const action = try page.link("story", s.id, .{});
     try h.open("form", .{ .id = "view", .class = "controls", .action = action, .@"aria-label" = "Arguments" });
     try h.open("header", .{});
@@ -475,7 +484,7 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
     for (kept.tools) |t| try hidden(h, page, "view.{s}", t);
 
     var tags: std.StringArrayHashMapUnmanaged(void) = .empty;
-    for (page.book.stories) |s| for (s.tags) |tag| try tags.put(page.arena, tag, {});
+    if (page.links.interactive) for (page.book.stories) |s| for (s.tags) |tag| try tags.put(page.arena, tag, {});
     if (tags.count() > 0) {
         try h.open("p", .{ .class = "tags" });
         for (tags.keys()) |tag| {

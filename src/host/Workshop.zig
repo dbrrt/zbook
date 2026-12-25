@@ -72,16 +72,10 @@ pub fn load(w: *Workshop, program: []const u8) !void {
     try cwd.createDirPath(w.io, w.store);
     cwd.copyFile(program, cwd, copy, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
 
-    const listed = switch (try new.renderer.ask(arena, .{ .list = .{} })) {
-        .answer => |answer| switch (answer) {
-            .index => |index| index,
-            .failure => |f| return w.fail(f.message),
-            else => return w.fail(Renderer.explain(error.BadAnswer)),
-        },
-        .problem => |p| return w.fail(try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output })),
+    new.index = switch (try docs.load(arena, &new.renderer)) {
+        .index => |index| index,
+        .problem => |problem| return w.fail(problem),
     };
-    new.index = try docs.describe(arena, listed);
-    if (try docs.missingStory(arena, new.index)) |message| return w.fail(message);
 
     unused = false;
     w.mutex.lockUncancelable(w.io);

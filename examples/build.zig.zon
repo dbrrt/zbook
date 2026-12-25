@@ -1,0 +1,8 @@
+.{
+    .name = .examples,
+    .version = "0.0.0",
+    .fingerprint = 0x7bd0ad45b1bf62be,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{ .zbook = .{ .path = ".." } },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "public" },
+}

@@ -4,6 +4,9 @@ const std = @import("std");
 /// Where the build helper in build.zig installs the stories.
 pub const stories_program = "zig-out/bin/zbook-stories";
 
+/// The same stories as WebAssembly, from the step "zbook-wasm".
+pub const wasm_program = "zig-out/bin/zbook-wasm.wasm";
+
 pub const Result = union(enum) {
     built,
     /// What the compiler said, or why it could not run.
@@ -11,8 +14,8 @@ pub const Result = union(enum) {
 };
 
 /// Builds the stories of the project in the current directory. The caller frees a failure's text.
-pub fn build(gpa: std.mem.Allocator, io: std.Io) !Result {
-    const result = std.process.run(gpa, io, .{ .argv = &.{ "zig", "build", "zbook-stories", "--error-style", "minimal", "--summary", "none" } }) catch |e| switch (e) {
+pub fn build(gpa: std.mem.Allocator, io: std.Io, step: []const u8) !Result {
+    const result = std.process.run(gpa, io, .{ .argv = &.{ "zig", "build", step, "--error-style", "minimal", "--summary", "none" } }) catch |e| switch (e) {
         error.FileNotFound => return .{ .failed = try gpa.dupe(u8, "zig was not found. Install Zig 0.16 and make sure it is on your PATH.") },
         else => return e,
     };
@@ -54,7 +57,7 @@ pub fn fingerprint(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !u64 {
     while (try walker.next(io)) |entry| {
         if (entry.basename[0] == '.') continue;
         if (entry.kind == .directory) {
-            const generated = for ([_][]const u8{ "zig-out", "zig-pkg", "node_modules" }) |name| {
+            const generated = for ([_][]const u8{ "zig-out", "zig-pkg", "node_modules", "zbook-site" }) |name| {
                 if (std.mem.eql(u8, entry.basename, name)) break true;
             } else false;
             // A directory can disappear between being listed and being opened.

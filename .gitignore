@@ -9,3 +9,6 @@ zig-pkg/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Written by zbook build
+zbook-site/

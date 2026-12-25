@@ -8,6 +8,7 @@ pub const manager = @import("manager.zig");
 pub const markdown = @import("markdown.zig");
 pub const view = @import("view.zig");
 const format = @import("format.zig");
+pub const wasm = @import("wasm.zig");
 const View = view.View;
 const StoryInfo = protocol.StoryInfo;
 
@@ -53,6 +54,35 @@ pub const Links = struct {
     root: []const u8 = "/",
     /// Static hosts serve a page as the index of a directory.
     tail: []const u8 = "",
+    /// Set while a static site is written.
+    variants: ?*Variants = null,
+    /// Whether something answers addresses with a query.
+    interactive: bool = true,
+
+    /// For a page at `path` on a static site.
+    pub fn below(path: []const u8) Links {
+        const up = "../../../../";
+        const inside = std.mem.trim(u8, path, "/");
+        const depth: usize = if (inside.len == 0) 0 else @min(std.mem.count(u8, inside, "/") + 1, 4);
+        return .{ .root = if (depth == 0) "./" else up[0 .. 3 * depth], .tail = "/" };
+    }
+};
+
+/// A static host ignores queries, so a page that is linked with one gets a place of its own.
+pub const Variants = struct {
+    arena: std.mem.Allocator,
+    list: std.ArrayList(struct { path: []const u8, query: []const u8, place: []const u8 }) = .empty,
+
+    fn place(v: *Variants, path: []const u8, query: []const u8) error{OutOfMemory}![]const u8 {
+        for (v.list.items) |known| if (std.mem.eql(u8, known.path, path) and std.mem.eql(u8, known.query, query)) return known.place;
+        const own = try std.fmt.allocPrint(v.arena, "{s}/{x}", .{ path[1..], std.hash.Wyhash.hash(0, query) });
+        try v.list.append(v.arena, .{ .path = try v.arena.dupe(u8, path), .query = try v.arena.dupe(u8, query), .place = own });
+        return own;
+    }
+
+    pub fn link(v: *Variants, links: Links, path: []const u8, query: []const u8) error{OutOfMemory}![]const u8 {
+        return std.fmt.allocPrint(v.arena, "{s}{s}/", .{ links.root, try v.place(path, query) });
+    }
 };
 
 /// Files that are the same for every project.
@@ -62,10 +92,15 @@ pub const files = .{
     .{ "code.css", "text/css" },
     .{ "theme.js", "text/javascript" },
     .{ "live.js", "text/javascript" },
+    .{ "static.js", "text/javascript" },
     .{ "measure.js", "text/javascript" },
     .{ "actions.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };
+
+pub fn embedded(comptime name: []const u8) []const u8 {
+    return @embedFile(name);
+}
 
 /// The reply lives in `arena`.
 pub fn respond(arena: std.mem.Allocator, now: Now, path: []const u8, query: []const u8) error{OutOfMemory}!Reply {
@@ -144,12 +179,12 @@ fn preview(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) erro
         page.notices = &.{stale orelse .{ .heading = "There is no story with this link" }};
         return page.reply(arena, 404);
     };
-    page.head = book.head;
+    page.head = try withRoot(arena, now.links, book.head);
     page.title = try std.fmt.allocPrint(arena, "{s} / {s}", .{ s.title, s.name });
     page.story = s;
     switch (try render(arena, now, asked, id)) {
         .rendered => |rendered| {
-            page.html = rendered.html;
+            page.html = try withRoot(arena, now.links, rendered.html);
             page.over_story = true;
             page.tools = asked.tools;
             var notices: std.ArrayList(Notice) = .empty;
@@ -163,6 +198,18 @@ fn preview(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) erro
             return page.reply(arena, 500);
         },
     }
+}
+
+/// Points attributes that name an asset, as in src="/assets/logo.svg", to where a static site has it.
+fn withRoot(arena: std.mem.Allocator, links: Links, html: []const u8) error{OutOfMemory}![]const u8 {
+    if (std.mem.eql(u8, links.root, "/")) return html;
+    var result = html;
+    // Quotes in text are escaped, so these are attributes, or styles inside them.
+    for ([_][]const u8{ "=\"", "url(", "url('", "url(&#39;", "url(&quot;" }) |before| {
+        const from = try std.fmt.allocPrint(arena, "{s}/assets/", .{before});
+        result = try std.mem.replaceOwned(u8, arena, result, from, try std.fmt.allocPrint(arena, "{s}{s}assets/", .{ before, links.root }));
+    }
+    return result;
 }
 
 /// The story's HTML as text.
@@ -291,4 +338,19 @@ test {
     _ = markdown;
     _ = view;
     _ = @import("search.zig");
+}
+
+test withRoot {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const html = "<img src=\"/assets/a.png\" style=\"background:url(&#39;/assets/b.png&#39;)\"> see /assets/ or =&quot;/assets/";
+    try std.testing.expectEqualStrings(html, try withRoot(state.allocator(), .{}, html));
+    try std.testing.expectEqualStrings("<img src=\"../assets/a.png\" style=\"background:url(&#39;../assets/b.png&#39;)\"> see /assets/ or =&quot;/assets/", try withRoot(state.allocator(), .below("x"), html));
+}
+
+test "links on a static site" {
+    try std.testing.expectEqualStrings("./", Links.below("").root);
+    try std.testing.expectEqualStrings("../", Links.below("/search").root);
+    try std.testing.expectEqualStrings("../../", Links.below("/story/a--b/").root);
+    try std.testing.expectEqualStrings("../../../", Links.below("preview/a--b/12").root);
 }
