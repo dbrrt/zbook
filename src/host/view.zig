@@ -117,6 +117,16 @@ fn pair(out: *std.Io.Writer, separator: *u8, prefix: []const u8, name: []const u
     try encode(out, value);
 }
 
+/// The last value of a plain parameter, such as the search text.
+pub fn parameter(arena: std.mem.Allocator, query: []const u8, name: []const u8) error{OutOfMemory}!?[]const u8 {
+    var found: ?[]const u8 = null;
+    var pairs = std.mem.tokenizeScalar(u8, query, '&');
+    while (pairs.next()) |item| if (std.mem.cutPrefix(u8, item, name)) |rest| if (rest.len > 0 and rest[0] == '=') {
+        found = try decode(arena, rest[1..]);
+    };
+    return found;
+}
+
 fn find(settings: []const Setting, name: []const u8) ?Setting {
     for (settings) |s| if (std.mem.eql(u8, s.name, name)) return s;
     return null;
@@ -131,7 +141,7 @@ fn decode(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const
     return std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(plain)});
 }
 
-fn encode(out: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
+pub fn encode(out: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     for (text) |c| {
         if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "-_.~", c) != null) try out.writeByte(c) else try out.print("%{X:0>2}", .{c});
     }

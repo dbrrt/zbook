@@ -36,6 +36,16 @@ h2 { margin: 0; font-size: 14px; }
 textarea { field-sizing: content; max-height: 200px; resize: vertical; }
 .none { display: flex; align-items: center; gap: 6px; }
 .note { padding: 4px 0; opacity: .75; overflow-wrap: anywhere; }
+[type=search] { width: 100%; margin-bottom: 12px; padding: 6px 10px; border: 1px solid #80868b; border-radius: 6px; font: inherit; color: inherit; background: light-dark(#fff, #131417); }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+nav .tags a { padding: 1px 8px; border: 1px solid #80868b; border-radius: 10px; font-size: 12px; }
+.found small { display: block; opacity: .8; }
+.none-found { margin: 0 8px; }
+.keys { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 4px 8px; }
+dd { margin: 0; }
+kbd { padding: 1px 6px; border: 1px solid #80868b; border-radius: 4px; font: 12px ui-monospace, monospace; }
+@media (scripting: none) { .keys { display: none; } }
 .empty { margin: auto; padding: 24px; }
 .problem { padding: 24px; overflow: auto; }
 .problem h1 { font-size: 18px; }

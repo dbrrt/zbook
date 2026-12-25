@@ -38,6 +38,10 @@ dotted name, such as `author.name`.
 the story's own value for anything it cannot use, and says so in `refused`, as
 `{"name":"size","reason":"expected one of: small, large"}`.
 
+## Tags
+
+A story can have `tags`, a list of single words, for finding it.
+
 ## Canvas
 
 A story can have `canvas`, which sets how zbook first shows it:

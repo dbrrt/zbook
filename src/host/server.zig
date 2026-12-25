@@ -9,7 +9,8 @@ const manager = @import("manager.zig");
 const Renderer = @import("Renderer.zig");
 const Workshop = @import("Workshop.zig");
 const project = @import("project.zig");
-const View = @import("view.zig").View;
+const view_of = @import("view.zig");
+const View = view_of.View;
 const StoryInfo = zbook.protocol.StoryInfo;
 
 pub const Reply = struct {
@@ -64,11 +65,18 @@ pub const Site = struct {
             page.content = if (now.problem) |p| .{ .problem = p } else .empty;
             return managerPage(arena, 200, page);
         }
+        if (std.mem.eql(u8, path, "/search")) {
+            page.content = .search;
+            page.query = try view_of.parameter(arena, query, "q") orelse "";
+            page.at = try view_of.parameter(arena, query, "at");
+            return managerPage(arena, 200, page);
+        }
         if (std.mem.cutPrefix(u8, path, "/story/")) |id| {
             // These pages wait for the story, so a link keeps working once the build does.
             if (find(stories, id)) |s| {
                 page.view = try view.changes(arena, s, globals);
                 page.content = .{ .story = s };
+                page.at = s.id;
                 // A form without a script sends every argument. The address keeps only the changed ones.
                 const link = try std.fmt.allocPrint(arena, "/story/{s}{f}", .{ s.id, page.view });
                 const same = std.mem.eql(u8, query, std.mem.trimStart(u8, link["/story/".len + s.id.len ..], "?"));
@@ -344,6 +352,11 @@ test "routes" {
     const phone = try site.respond(arena, .GET, "/story/" ++ shown, "view.size=390x844&view.zoom=50", local);
     try testing.expect(std.mem.indexOf(u8, phone.body, " width=\"390\" height=\"844\"") != null);
     try testing.expect(std.mem.indexOf(u8, phone.body, "href=\"/story/misbehaving--fine?view.size=390x844&amp;view.zoom=50\"") != null);
+
+    const found = try site.respond(arena, .GET, "/search", "q=ech&at=misbehaving--echo&global.theme=dark", local);
+    try testing.expect(std.mem.indexOf(u8, found.body, "<a href=\"/story/misbehaving--echo?global.theme=dark\" aria-current=\"page\">") != null);
+    try testing.expect(std.mem.indexOf(u8, found.body, "misbehaving--fine") == null);
+    try testing.expect(std.mem.indexOf(u8, found.body, "1 story matches") != null);
 
     const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", "", local);
     try testing.expect(std.mem.indexOf(u8, panic.body, "the story panicked") != null);

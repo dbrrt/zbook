@@ -109,6 +109,12 @@ pub const meta: zbook.Meta = .{ .title = "Navigation/Tab bar", .canvas = .{ .siz
 pub const night: Story = .{ .args = .{}, .canvas = .{ .background = .dark } };
 ```
 
+### Search and keyboard
+
+Search finds stories by any part of their title and name, and by the first letters of the words, as `fbp` for
+Forms/Button/Primary. `tag:stable` lists the stories with that tag, which `zbook.Meta` and each story can set
+with `.tags = &.{"stable"}`. Press `?` for the keyboard shortcuts.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as

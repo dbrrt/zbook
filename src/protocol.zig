@@ -36,6 +36,7 @@ pub const StoryInfo = struct {
     id: []const u8,
     title: []const u8,
     name: []const u8,
+    tags: []const []const u8 = &.{},
     args: []const Arg = &.{},
     /// How to present it: `size`, such as "390x844", and `background`: "light", "dark", or "checkered".
     canvas: []const Setting = &.{},

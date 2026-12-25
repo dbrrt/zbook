@@ -4,6 +4,7 @@ const zbook = @import("zbook");
 const StoryInfo = zbook.protocol.StoryInfo;
 const Html = zbook.Html;
 const canvas = @import("canvas.zig");
+const search = @import("search.zig");
 const View = @import("view.zig").View;
 
 pub const Error = Html.Error || error{OutOfMemory};
@@ -17,9 +18,15 @@ pub const Page = struct {
     /// Only what differs from the story and the defaults.
     view: View = .{},
     content: Content = .missing,
+    /// The id of the story to mark in the sidebar.
+    at: ?[]const u8 = null,
+    /// What to search for. The sidebar lists what matches.
+    query: []const u8 = "",
 
     pub const Content = union(enum) {
         story: StoryInfo,
+        /// Only the sidebar has something to show.
+        search,
         /// The link names no story.
         missing,
         /// The project has no stories.
@@ -50,7 +57,31 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
 
     try h.open("nav", .{ .@"aria-label" = "Stories" });
     try h.element("strong", .{ .class = "brand" }, "zbook");
-    try sidebar(&h, page, selected);
+    try h.open("search", .{});
+    try h.open("form", .{ .id = "search", .action = "/search" });
+    try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Search", .@"aria-label" = "Search stories", .autocomplete = "off" });
+    try h.close("form");
+    try h.close("search");
+    const found = try search.find(page.arena, page.stories, page.query);
+    try h.open("div", .{ .id = "stories" });
+    try sidebar(&h, page, found);
+    try h.close("div");
+    try h.open("details", .{ .class = "keys" });
+    try h.element("summary", .{}, "Keyboard");
+    try h.open("dl", .{});
+    for ([_][2][]const u8{
+        .{ "/", "Search" },          .{ "Enter", "Open the first match" },
+        .{ "j", "Next story" },      .{ "k", "Previous story" },
+        .{ "r", "Reset arguments" }, .{ "p", "Go to the preview" },
+        .{ "?", "Show these keys" },
+    }) |key| {
+        try h.open("dt", .{});
+        try h.element("kbd", .{}, key[0]);
+        try h.close("dt");
+        try h.element("dd", .{}, key[1]);
+    }
+    try h.close("dl");
+    try h.close("details");
     try h.close("nav");
 
     try h.open("main", .{});
@@ -79,6 +110,11 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.close("iframe");
             try h.close("div");
             try controls(&h, page, s);
+        },
+        .search => {
+            try h.open("p", .{ .class = "empty" });
+            try h.print("{d} {s}", .{ found.len, if (found.len == 1) "story matches" else "stories match" });
+            try h.close("p");
         },
         .missing => try h.element("p", .{ .class = "empty" }, "There is no story with this link. It may have been renamed."),
         .empty => try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig."),
@@ -190,8 +226,56 @@ pub fn liveScript(h: *Html, revision: []const u8) Html.Error!void {
     try h.close("script");
 }
 
-/// `stories` must be in the order of `lessThan`.
-fn sidebar(h: *Html, page: Page, selected: ?StoryInfo) Error!void {
+/// All stories as a tree, or the ones that match the search as a list.
+fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
+    // Sent along with a search, so that its links keep them.
+    const kept = try page.view.shared(page.arena, page.globals);
+    if (page.at) |id| try h.open("input", .{ .type = "hidden", .form = "search", .name = "at", .value = id });
+    for (kept.globals) |g| try hidden(h, page, "global.{s}", g);
+    for (kept.tools) |t| try hidden(h, page, "view.{s}", t);
+
+    var tags: std.StringArrayHashMapUnmanaged(void) = .empty;
+    for (page.stories) |s| for (s.tags) |tag| try tags.put(page.arena, tag, {});
+    if (tags.count() > 0) {
+        try h.open("p", .{ .class = "tags" });
+        for (tags.keys()) |tag| {
+            const link = try std.fmt.allocPrint(page.arena, "/search?q=tag:{s}", .{try encoded(page.arena, tag)});
+            try h.element("a", .{ .href = link, .@"data-tag" = tag }, tag);
+        }
+        try h.close("p");
+    }
+    if (std.mem.trim(u8, page.query, " ").len == 0) return tree(h, page);
+    if (found.len == 0) return h.element("p", .{ .class = "none-found" }, "No story matches.");
+    try h.open("ul", .{ .class = "found" });
+    for (found) |s| {
+        try h.open("li", .{});
+        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = isAt(page, s) });
+        try h.element("small", .{}, s.title);
+        try h.text(" ");
+        try h.text(s.name);
+        try h.close("a");
+        try h.close("li");
+    }
+    try h.close("ul");
+}
+
+fn hidden(h: *Html, page: Page, comptime name: []const u8, setting: zbook.protocol.Setting) Error!void {
+    try h.open("input", .{ .type = "hidden", .form = "search", .name = try std.fmt.allocPrint(page.arena, name, .{setting.name}), .value = setting.value });
+}
+
+fn encoded(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    @import("view.zig").encode(&out.writer, text) catch return error.OutOfMemory;
+    return out.written();
+}
+
+fn isAt(page: Page, s: StoryInfo) ?[]const u8 {
+    const id = page.at orelse return null;
+    return if (std.mem.eql(u8, id, s.id)) "page" else null;
+}
+
+/// Relies on the order of `lessThan`.
+fn tree(h: *Html, page: Page) Error!void {
     var title: []const u8 = "";
     var depth: usize = 0;
     try h.open("ul", .{});
@@ -209,9 +293,8 @@ fn sidebar(h: *Html, page: Page, selected: ?StoryInfo) Error!void {
             }
             title = s.title;
         }
-        const current = if (selected) |sel| std.mem.eql(u8, sel.id, s.id) else false;
         try h.open("li", .{});
-        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
+        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = isAt(page, s) });
         try h.text(s.name);
         try h.close("a");
         try h.close("li");
@@ -262,7 +345,7 @@ const testing = std.testing;
 
 fn render(arena: std.mem.Allocator, stories: []const StoryInfo, selected: ?StoryInfo) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
-    try write(&out.writer, .{ .arena = arena, .stories = stories, .revision = "1", .content = if (selected) |s| .{ .story = s } else .empty });
+    try write(&out.writer, .{ .arena = arena, .stories = stories, .revision = "1", .at = if (selected) |s| s.id else null, .content = if (selected) |s| .{ .story = s } else .empty });
     return out.written();
 }
 
@@ -285,7 +368,7 @@ test "groups nest, and only the selected story is current" {
         "<li><details open><summary>Button</summary><ul><li><a href=\"/story/forms-button--b\" aria-current=\"page\">B</a></li>" ++
         "<li><a href=\"/story/forms-button--c\">&lt;C&gt;</a></li></ul></details></li>" ++
         "<li><details open><summary>Button Extra</summary><ul><li><a href=\"/story/forms-button-extra--e\">E</a></li></ul></details></li>" ++
-        "</ul></details></li></ul>", html[start..std.mem.indexOf(u8, html, "</nav>").?]);
+        "</ul></details></li></ul>", html[start..std.mem.indexOf(u8, html, "</div>").?]);
     try testing.expect(std.mem.indexOf(u8, html, "<iframe title=\"Preview\" src=\"/preview/forms-button--b\">") != null);
 }
 

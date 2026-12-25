@@ -11,6 +11,8 @@ pub const Meta = struct {
     /// Wrapped around every story in the file, inside the project's.
     decorators: []const Decorator = &.{},
     canvas: Canvas = .{},
+    /// For finding stories: the search "tag:stable" lists those with the tag "stable".
+    tags: []const []const u8 = &.{},
 };
 
 /// How zbook first shows a story. The toolbar can change it. A story's own settings replace its file's.
@@ -61,6 +63,8 @@ pub fn Story(comptime Args: type) type {
         /// Wrapped around this story only, inside the file's.
         decorators: []const Decorator = &.{},
         canvas: Canvas = .{},
+        /// Added to the file's.
+        tags: []const []const u8 = &.{},
     };
 }
 
@@ -69,6 +73,7 @@ pub const Entry = struct {
     id: []const u8,
     title: []const u8,
     name: []const u8,
+    tags: []const []const u8,
     canvas: []const protocol.Setting,
     args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
     render: *const fn (*Html, Changes) anyerror!void,
@@ -125,6 +130,7 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .id = component ++ "--" ++ own,
             .title = meta.title,
             .name = value.name orelse words(decl.name),
+            .tags = checkedTags(meta.tags ++ value.tags),
             .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {
                 fn describe(arena: std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg {
@@ -136,6 +142,11 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
     }
     if (entries.len == 0) @compileError(@typeName(File) ++ ": no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`");
     return entries;
+}
+
+fn checkedTags(comptime tags: []const []const u8) []const []const u8 {
+    for (tags) |tag| if (tag.len == 0 or std.mem.indexOfAny(u8, tag, " \t\n") != null) @compileError("the tag \"" ++ tag ++ "\" must be one word");
+    return tags;
 }
 
 fn canvasSettings(comptime file: Canvas, comptime own: Canvas) []const protocol.Setting {
