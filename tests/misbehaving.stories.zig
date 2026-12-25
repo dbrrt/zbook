@@ -10,7 +10,7 @@ pub fn render(h: *zbook.Html, _: Args) !void {
 }
 
 pub const fine: zbook.Story(Args) = .{ .args = .{} };
-pub const exits: zbook.Story(Args) = .{ .args = .{}, .render = exit };
+pub const exits: zbook.Story(Args) = .{ .args = .{}, .name = "<Exits>", .render = exit };
 pub const hangs: zbook.Story(Args) = .{ .args = .{}, .render = hang };
 pub const prints: zbook.Story(Args) = .{ .args = .{}, .render = print };
 

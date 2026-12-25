@@ -3,8 +3,8 @@
 A workshop for building components on their own, like Storybook, with a server written in Zig that
 renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
 
-**Status:** early. You can browse and preview stories written in Zig. Stories are rebuilt only when you
-restart `zbook dev`, and there are no controls, docs, or tests yet. JavaScript frameworks are planned.
+**Status:** early. You can browse and preview stories written in Zig, and they are rebuilt when you save. There
+are no controls, docs, or tests yet. JavaScript frameworks are planned.
 It has been tried on Linux only so far.
 
 ## Try it
@@ -61,7 +61,9 @@ Text and attributes are escaped. `javascript:` links are blocked, and attributes
 ## How it works
 
 Your stories compile into their own program. `zbook dev` starts it and asks it for HTML, so a story that
-crashes or hangs shows an error in its preview while the others keep working. The
+crashes or hangs shows an error in its preview while the others keep working. When a file in the project
+changes, zbook rebuilds and switches over once the new stories answer; until then the last good build stays
+up. Files outside the project directory, such as a local dependency, are not watched. The
 [protocol](docs/protocol.md) is open to other languages. The server listens on localhost only.
 
 ## Develop

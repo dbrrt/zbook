@@ -5,6 +5,7 @@ const bolt = @import("bolt");
 const zbook = @import("zbook");
 const manager = @import("manager.zig");
 const Renderer = @import("Renderer.zig");
+const Workshop = @import("Workshop.zig");
 const StoryInfo = zbook.protocol.StoryInfo;
 
 pub const Reply = struct {
@@ -20,9 +21,7 @@ const manager_policy = "default-src 'none'; style-src 'self'; frame-src 'self'; 
 const preview_policy = "frame-ancestors 'self'";
 
 pub const Site = struct {
-    renderer: *Renderer,
-    /// In the order of `manager.lessThan`.
-    stories: []const StoryInfo,
+    workshop: *Workshop,
 
     /// The reply lives in `arena`. `host` is the request's Host header.
     pub fn respond(site: Site, arena: std.mem.Allocator, method: bolt.Method, path: []const u8, host: ?[]const u8) error{OutOfMemory}!Reply {
@@ -31,35 +30,39 @@ pub const Site = struct {
         if (method != .GET and method != .HEAD) return plain(405, "Method not allowed\n");
         if (std.mem.eql(u8, path, "/_zbook/manager.css"))
             return .{ .content_type = "text/css; charset=utf-8", .body = @embedFile("manager.css") };
+
+        const view = try site.workshop.view(arena);
+        defer site.workshop.release(view);
+        const stories = if (view.build) |b| b.stories else &.{};
         if (std.mem.eql(u8, path, "/")) {
-            if (site.stories.len == 0) return site.managerPage(arena, null);
-            return .{ .status = 302, .location = try std.fmt.allocPrint(arena, "/story/{s}", .{site.stories[0].id}) };
+            if (stories.len == 0) return managerPage(arena, stories, null);
+            return .{ .status = 302, .location = try std.fmt.allocPrint(arena, "/story/{s}", .{stories[0].id}) };
         }
-        if (std.mem.cutPrefix(u8, path, "/story/")) |id| if (site.find(id)) |s| return site.managerPage(arena, s);
-        if (std.mem.cutPrefix(u8, path, "/preview/")) |id| if (site.find(id)) |s| return site.preview(arena, s);
+        if (std.mem.cutPrefix(u8, path, "/story/")) |id| if (find(stories, id)) |s| return managerPage(arena, stories, s);
+        if (std.mem.cutPrefix(u8, path, "/preview/")) |id| if (find(stories, id)) |s| return preview(arena, &view.build.?.renderer, s);
         return plain(404, "Not found\n");
     }
-
-    fn find(site: Site, id: []const u8) ?StoryInfo {
-        for (site.stories) |s| if (std.mem.eql(u8, s.id, id)) return s;
-        return null;
-    }
-
-    fn managerPage(site: Site, arena: std.mem.Allocator, selected: ?StoryInfo) error{OutOfMemory}!Reply {
-        var out: std.Io.Writer.Allocating = .init(arena);
-        manager.page(&out.writer, site.stories, selected) catch return plain(500, "The page could not be written; a title may be nested too deeply\n");
-        return .{ .body = out.written() };
-    }
-
-    fn preview(site: Site, arena: std.mem.Allocator, s: StoryInfo) error{OutOfMemory}!Reply {
-        const problem = if (site.renderer.ask(arena, .{ .render = .{ .id = s.id } })) |answer| switch (answer) {
-            .html => |html| return previewPage(arena, 200, s, html, null),
-            .failure => |f| f.message,
-            else => Renderer.explain(error.BadAnswer),
-        } else |e| if (e == error.OutOfMemory) return error.OutOfMemory else Renderer.explain(e);
-        return previewPage(arena, 500, s, "", problem);
-    }
 };
+
+fn find(stories: []const StoryInfo, id: []const u8) ?StoryInfo {
+    for (stories) |s| if (std.mem.eql(u8, s.id, id)) return s;
+    return null;
+}
+
+fn managerPage(arena: std.mem.Allocator, stories: []const StoryInfo, selected: ?StoryInfo) error{OutOfMemory}!Reply {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    manager.page(&out.writer, stories, selected) catch return plain(500, "The page could not be written; a title may be nested too deeply\n");
+    return .{ .body = out.written() };
+}
+
+fn preview(arena: std.mem.Allocator, renderer: *Renderer, s: StoryInfo) error{OutOfMemory}!Reply {
+    const problem = if (renderer.ask(arena, .{ .render = .{ .id = s.id } })) |answer| switch (answer) {
+        .html => |html| return previewPage(arena, 200, s, html, null),
+        .failure => |f| f.message,
+        else => Renderer.explain(error.BadAnswer),
+    } else |e| if (e == error.OutOfMemory) return error.OutOfMemory else Renderer.explain(e);
+    return previewPage(arena, 500, s, "", problem);
+}
 
 fn previewPage(arena: std.mem.Allocator, status: u16, s: StoryInfo, story_html: []const u8, problem: ?[]const u8) error{OutOfMemory}!Reply {
     var out: std.Io.Writer.Allocating = .init(arena);
@@ -130,15 +133,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, site: Site, port: u16) !void {
     if (isTaken(io, port)) return error.AddressInUse;
     var server = bolt.Server.init("127.0.0.1", port, &handle, .{ .workers = 4 });
     try server.listen();
-    std.debug.print("zbook is at http://localhost:{d} with {d} {s}. Press Ctrl+C to stop.\n", .{
-        port, site.stories.len, if (site.stories.len == 1) "story" else "stories",
-    });
+    std.debug.print("zbook is at http://localhost:{d}. Press Ctrl+C to stop.\n", .{port});
     try server.run();
 }
 
 /// Bolt shares its port with any other program that allows it, such as a second zbook, and the two would
 /// then split the requests. Asking first avoids that.
-fn isTaken(io: std.Io, port: u16) bool {
+pub fn isTaken(io: std.Io, port: u16) bool {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     const stream = address.connect(io, .{ .mode = .stream }) catch return false;
     stream.close(io);
@@ -181,12 +182,12 @@ test "routes" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const arena = state.allocator();
-    var renderer: Renderer = .{ .io = testing.io, .argv = &.{@import("test_options").renderer_fixture} };
-    defer renderer.deinit();
-    const site: Site = .{ .renderer = &renderer, .stories = &.{
-        .{ .id = "misbehaving--fine", .title = "Misbehaving", .name = "Fine" },
-        .{ .id = "misbehaving--exits", .title = "Misbehaving", .name = "<Exits>" },
-    } };
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var workshop: Workshop = .{ .gpa = testing.allocator, .io = testing.io, .store = try tmp.dir.realPathFileAlloc(testing.io, ".", arena) };
+    defer workshop.deinit();
+    try workshop.load(@import("test_options").renderer_fixture);
+    const site: Site = .{ .workshop = &workshop };
     const local = "localhost:6006";
 
     const home = try site.respond(arena, .GET, "/", local);

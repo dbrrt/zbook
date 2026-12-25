@@ -1,7 +1,7 @@
 const std = @import("std");
 const zbook = @import("zbook");
-const Renderer = @import("host/Renderer.zig");
-const manager = @import("host/manager.zig");
+const Workshop = @import("host/Workshop.zig");
+const project = @import("host/project.zig");
 const server = @import("host/server.zig");
 const scaffold = @import("scaffold.zig");
 
@@ -10,14 +10,11 @@ const usage =
     \\
     \\  init [directory]   Add zbook and a first story to a project
     \\      --zbook <path>   Use a local copy of zbook instead of downloading it
-    \\  dev                Build the stories in this project and show them in the browser
+    \\  dev                Show the stories in this project in the browser, and rebuild on changes
     \\      --port <number>  Default: 6006
     \\  help               Show this text
     \\
 ;
-
-/// Where the build helper in build.zig installs the stories.
-const stories_program = "zig-out/bin/zbook-stories";
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -67,68 +64,69 @@ fn dev(init: std.process.Init, args: []const [:0]const u8) !void {
         port = std.fmt.parseInt(u16, args[i], 10) catch 0;
         if (port == 0) fail("\"{s}\" is not a port. Give a number from 1 to 65535.", .{args[i]});
     }
-    const arena = init.arena.allocator();
-    try build(init);
+    // Asked before anything is written: the port also names this zbook's own directory.
+    if (server.isTaken(init.io, port)) portInUse(port);
+    const store = try std.fmt.allocPrint(init.arena.allocator(), ".zig-cache/zbook/{d}", .{port});
+    std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
+    var workshop: Workshop = .{ .gpa = init.gpa, .io = init.io, .store = store };
 
-    var renderer: Renderer = .{ .io = init.io, .argv = &.{stories_program} };
-    defer renderer.deinit();
-    const answer = renderer.ask(arena, .{ .list = .{} }) catch |e| fail("{s}", .{Renderer.explain(e)});
-    if (answer != .stories) fail("{s}", .{Renderer.explain(error.BadAnswer)});
-    const stories = try arena.dupe(zbook.protocol.StoryInfo, answer.stories);
-    std.mem.sort(zbook.protocol.StoryInfo, stories, {}, manager.lessThan);
-    server.run(init.gpa, init.io, .{ .renderer = &renderer, .stories = stories }, port) catch |e| switch (e) {
-        error.AddressInUse => fail("Port {d} is in use. Choose another with --port.", .{port}),
+    var watcher: Watcher = .{ .gpa = init.gpa, .io = init.io, .workshop = &workshop };
+    try watcher.init();
+    const thread = try std.Thread.spawn(.{}, Watcher.run, .{&watcher});
+    thread.detach();
+    server.run(init.gpa, init.io, .{ .workshop = &workshop }, port) catch |e| switch (e) {
+        error.AddressInUse => portInUse(port),
         else => return e,
     };
 }
 
-fn build(init: std.process.Init) !void {
-    std.debug.print("Building the stories...\n", .{});
-    const result = std.process.run(init.gpa, init.io, .{ .argv = &.{ "zig", "build", "zbook-stories" } }) catch |e| switch (e) {
-        error.FileNotFound => fail("zig was not found. Install Zig 0.16 and make sure it is on your PATH.", .{}),
-        else => return e,
-    };
-    defer init.gpa.free(result.stdout);
-    defer init.gpa.free(result.stderr);
-    const messages = try sourcePaths(init.gpa, result.stderr);
-    defer init.gpa.free(messages);
-    if (result.term == .exited and result.term.exited == 0) return;
-    fail("{s}\nThe stories did not build.", .{messages});
+fn portInUse(port: u16) noreturn {
+    fail("Port {d} is in use. Choose another with --port.", .{port});
 }
 
-/// The build helper compiles a copy of the sources in Zig's cache. This turns paths into that copy
-/// back into paths in the project: "/x/.zig-cache/o/<hash>/src/a.zig" becomes "src/a.zig".
-fn sourcePaths(gpa: std.mem.Allocator, messages: []const u8) ![]u8 {
-    const marker = "zig-cache/o/";
-    const hash_len = 32;
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    var rest = messages;
-    while (std.mem.indexOf(u8, rest, marker)) |at| {
-        const end = at + marker.len + hash_len;
-        const start_of_path = if (std.mem.lastIndexOfAny(u8, rest[0..at], " \n\t('\"=")) |i| i + 1 else 0;
-        const is_copy = end < rest.len and rest[end] == '/' and for (rest[end - hash_len .. end]) |c| {
-            if (!std.ascii.isHex(c)) break false;
-        } else true;
-        const keep = if (is_copy) start_of_path else at + marker.len;
-        try out.appendSlice(gpa, rest[0..keep]);
-        rest = rest[if (is_copy) end + 1 else at + marker.len..];
-    }
-    try out.appendSlice(gpa, rest);
-    return out.toOwnedSlice(gpa);
-}
+/// Rebuilds the stories when a file in the project changes.
+const Watcher = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    workshop: *Workshop,
+    dir: std.Io.Dir = undefined,
+    built: u64 = 0,
 
-test sourcePaths {
-    const hash = "0123456789abcdef0123456789abcdef";
-    const cases = [_][2][]const u8{
-        .{ "/p/.zig-cache/o/" ++ hash ++ "/src/a.zig:1:2: error: x\n", "src/a.zig:1:2: error: x\n" },
-        .{ "at .zig-cache/o/" ++ hash ++ "/src/a.zig and /p/.zig-cache/o/" ++ hash ++ "/b", "at src/a.zig and b" },
-        .{ "see .zig-cache/o/short", "see .zig-cache/o/short" },
-        .{ "nothing", "nothing" },
-    };
-    for (cases) |case| {
-        const got = try sourcePaths(std.testing.allocator, case[0]);
-        defer std.testing.allocator.free(got);
-        try std.testing.expectEqualStrings(case[1], got);
+    const interval_ms = 200;
+
+    /// Does the first build.
+    fn init(w: *Watcher) !void {
+        w.dir = try std.Io.Dir.cwd().openDir(w.io, ".", .{ .iterate = true });
+        w.built = try project.fingerprint(w.gpa, w.io, w.dir);
+        try w.rebuild();
     }
-}
+
+    fn run(w: *Watcher) void {
+        var seen = w.built;
+        while (true) {
+            std.Io.sleep(w.io, .fromMilliseconds(interval_ms), .awake) catch return;
+            const now = project.fingerprint(w.gpa, w.io, w.dir) catch continue;
+            // Waits for a quiet moment, since one save can touch several files. Taken before the build,
+            // so that an edit made during it starts another.
+            defer seen = now;
+            if (now == w.built or now != seen) continue;
+            w.built = now;
+            w.rebuild() catch |e| std.debug.print("The stories could not be rebuilt: {t}\n", .{e});
+        }
+    }
+
+    fn rebuild(w: *Watcher) !void {
+        std.debug.print("Building the stories...\n", .{});
+        switch (try project.build(w.gpa, w.io)) {
+            .built => try w.workshop.load(project.stories_program),
+            .failed => |messages| {
+                defer w.gpa.free(messages);
+                try w.workshop.fail(messages);
+            },
+        }
+        // Only this thread changes these.
+        if (w.workshop.problem) |problem| return std.debug.print("{s}\nThe stories did not build. Waiting for a change.\n", .{problem});
+        const count = w.workshop.current.?.stories.len;
+        std.debug.print("Showing {d} {s}.\n", .{ count, if (count == 1) "story" else "stories" });
+    }
+};
