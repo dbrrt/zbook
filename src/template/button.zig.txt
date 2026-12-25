@@ -1,0 +1,20 @@
+const zbook = @import("zbook");
+
+pub const Kind = enum { primary, secondary };
+
+pub const Args = struct {
+    label: []const u8 = "Save changes",
+    kind: Kind = .primary,
+    disabled: bool = false,
+};
+
+pub fn button(h: *zbook.Html, args: Args) !void {
+    try h.element("button", .{
+        .type = "button",
+        .style = switch (args.kind) {
+            .primary => "padding: 10px 18px; border: 0; border-radius: 8px; background: #0b57d0; color: #fff",
+            .secondary => "padding: 10px 18px; border: 1px solid #747775; border-radius: 8px; background: #fff; color: #0b57d0",
+        },
+        .disabled = args.disabled,
+    }, args.label);
+}

@@ -1,0 +1,122 @@
+const std = @import("std");
+
+pub const StoriesOptions = struct {
+    /// Searched, with everything below it, for files that end in ".stories.zig". Relative to build.zig.
+    /// Story files can import anything inside it.
+    dir: []const u8,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    /// Modules the stories and components import by name. "zbook" is always there.
+    imports: []const std.Build.Module.Import = &.{},
+    /// The name of the zbook dependency in build.zig.zon.
+    dependency: []const u8 = "zbook",
+};
+
+/// Adds the step "zbook-stories", which `zbook dev` uses to build a project's stories.
+pub fn addStories(b: *std.Build, options: StoriesOptions) void {
+    const zbook = b.dependency(options.dependency, .{ .target = options.target, .optimize = options.optimize });
+    const dir = std.mem.trim(u8, options.dir, "/");
+    if (dir.len == 0 or std.mem.eql(u8, dir, ".") or std.mem.indexOf(u8, dir, "..") != null)
+        std.debug.panic("zbook: .dir must name a directory below build.zig, not \"{s}\"", .{options.dir});
+
+    // One module holds everything, so that story files can share components through relative imports.
+    // Its root has to sit above them, hence the copy.
+    const files = b.addWriteFiles();
+    _ = files.addCopyDirectory(b.path(dir), dir, .{});
+    const module = b.createModule(.{
+        .root_source_file = files.add("zbook_stories.zig", root(b, dir)),
+        .target = options.target,
+        .optimize = options.optimize,
+        .imports = options.imports,
+    });
+    module.addImport("zbook", zbook.module("zbook"));
+    const exe = b.addExecutable(.{ .name = "zbook-stories", .root_module = module });
+    b.step("zbook-stories", "Build the stories for zbook").dependOn(&b.addInstallArtifact(exe, .{}).step);
+}
+
+fn root(b: *std.Build, dir: []const u8) []const u8 {
+    const io = b.graph.io;
+    const failed = "zbook: cannot read \"{s}\": {t}";
+    var opened = b.build_root.handle.openDir(io, dir, .{ .iterate = true }) catch |e| std.debug.panic(failed, .{ dir, e });
+    defer opened.close(io);
+    var walker = opened.walk(b.allocator) catch @panic("OOM");
+    defer walker.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (walker.next(io) catch |e| std.debug.panic(failed, .{ dir, e })) |entry| {
+        if (entry.kind == .file and std.mem.endsWith(u8, entry.basename, ".stories.zig"))
+            names.append(b.allocator, b.dupe(entry.path)) catch @panic("OOM");
+    }
+    // Directory order differs between machines.
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    var out: std.ArrayList(u8) = .empty;
+    out.appendSlice(b.allocator,
+        \\const std = @import("std");
+        \\pub fn main(init: std.process.Init) !void {
+        \\    try @import("zbook").serve(init, .{
+        \\
+    ) catch @panic("OOM");
+    for (names.items) |name| out.appendSlice(b.allocator, b.fmt("        @import(\"{f}/{f}\"),\n", .{ std.zig.fmtString(dir), std.zig.fmtString(name) })) catch @panic("OOM");
+    out.appendSlice(b.allocator, "    });\n}\n") catch @panic("OOM");
+    return out.items;
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const zbook = b.addModule("zbook", .{ .root_source_file = b.path("src/zbook.zig"), .target = target, .optimize = optimize });
+    const bolt = b.dependency("bolt", .{ .target = target, .optimize = optimize });
+    const host_imports = [_]std.Build.Module.Import{
+        .{ .name = "zbook", .module = zbook },
+        .{ .name = "bolt", .module = bolt.module("bolt") },
+    };
+    const host = b.addExecutable(.{ .name = "zbook", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &host_imports,
+    }) });
+    b.installArtifact(host);
+
+    const test_step = b.step("test", "Run every test that needs no browser");
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "library", .root_module = zbook })).step);
+
+    const fixture = b.addExecutable(.{ .name = "renderer-fixture", .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/renderer.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "zbook", .module = zbook }},
+    }) });
+    const test_options = b.addOptions();
+    test_options.addOptionPath("renderer_fixture", fixture.getEmittedBin());
+    const host_tests = b.createModule(.{
+        .root_source_file = b.path("src/tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &host_imports,
+    });
+    host_tests.addOptions("test_options", test_options);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "host", .root_module = host_tests })).step);
+
+    // Mistakes that must be refused by the compiler, with a message that says what is wrong.
+    for ([_][2][]const u8{
+        .{ "duplicate_id", "duplicate story id \"forms-button--big\": used by \"Forms/Button / Big\" and \"forms button / Big\"" },
+        .{ "no_stories", "no_stories.a: no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`" },
+        .{ "no_render", "no_render.a: \"big\" has nothing to render; add `pub fn render(h: *zbook.Html, args: Args) !void`" },
+        .{ "event_handler", "the attribute \"onclick\" holds code, which escaping cannot make safe; pass zbook.raw(...)" },
+    }) |case| {
+        const object = b.addObject(.{ .name = case[0], .root_module = b.createModule(.{
+            .root_source_file = b.path(b.fmt("tests/errors/{s}.zig", .{case[0]})),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zbook", .module = zbook }},
+        }) });
+        object.expect_errors = .{ .contains = b.fmt("error: {s}", .{case[1]}) };
+        test_step.dependOn(&object.step);
+    }
+}

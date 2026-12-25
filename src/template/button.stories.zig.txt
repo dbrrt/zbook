@@ -1,0 +1,10 @@
+const zbook = @import("zbook");
+const button = @import("button.zig");
+
+pub const meta: zbook.Meta = .{ .title = "Forms/Button" };
+pub const render = button.button;
+const Story = zbook.Story(button.Args);
+
+pub const primary: Story = .{ .args = .{} };
+pub const secondary: Story = .{ .args = .{ .kind = .secondary, .label = "Cancel" } };
+pub const disabled: Story = .{ .args = .{ .disabled = true } };

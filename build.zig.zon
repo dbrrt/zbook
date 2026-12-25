@@ -1,0 +1,13 @@
+.{
+    .name = .zbook,
+    .version = "0.0.0",
+    .fingerprint = 0x9fe1735e9f6bfc51,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .bolt = .{
+            .url = "git+https://github.com/dbrrt/bolt.git#5ad830c1ebbaeef978c157e5df2ad67ee4ef4d1d",
+            .hash = "bolt-0.0.3-l9dcs0x6DACkeHwvxqCsJySPgUGFb194cWg7c0F6ny3C",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "README.md" },
+}
