@@ -46,8 +46,9 @@ pub const Site = struct {
         if (std.mem.eql(u8, path, "/_zbook/revision")) return plain(200, revision);
 
         const stories = if (now.build) |b| b.stories else &.{};
+        const globals = if (now.build) |b| b.globals else &.{};
         const view = try View.parse(arena, query);
-        var page: manager.Page = .{ .arena = arena, .stories = stories, .revision = revision };
+        var page: manager.Page = .{ .arena = arena, .stories = stories, .globals = globals, .revision = revision, .view = try view.shared(arena, globals) };
         if (std.mem.eql(u8, path, "/")) {
             if (stories.len > 0) return .{ .status = 302, .location = try std.fmt.allocPrint(arena, "/story/{s}", .{stories[0].id}) };
             page.content = if (now.problem) |p| .{ .problem = p } else .empty;
@@ -56,7 +57,7 @@ pub const Site = struct {
         if (std.mem.cutPrefix(u8, path, "/story/")) |id| {
             // These pages wait for the story, so a link keeps working once the build does.
             if (find(stories, id)) |s| {
-                page.view = try view.changes(arena, s);
+                page.view = try view.changes(arena, s, globals);
                 page.content = .{ .story = s };
                 // A form without a script sends every argument. The address keeps only the changed ones.
                 const link = try std.fmt.allocPrint(arena, "/story/{s}{f}", .{ s.id, page.view });
@@ -82,7 +83,7 @@ pub const Site = struct {
         };
         page.title = try std.fmt.allocPrint(arena, "{s} / {s}", .{ s.title, s.name });
         var failed: Notice = .{ .heading = "This story did not render" };
-        switch (try build.renderer.ask(arena, .{ .render = .{ .id = id, .args = view.args } })) {
+        switch (try build.renderer.ask(arena, .{ .render = .{ .id = id, .args = view.args, .globals = view.globals } })) {
             .answer => |answer| switch (answer) {
                 .rendered => |rendered| {
                     page.html = rendered.html;
@@ -307,6 +308,12 @@ test "routes" {
     try testing.expect(std.mem.indexOf(u8, echoed.body, "count: expected a whole number from 0 to 255") != null);
     const long = try site.respond(arena, .GET, "/story/" ++ shown, "arg.count=1&arg.word=" ++ "a" ** max_location, local);
     try testing.expectEqual(200, long.status);
+
+    // A global stays on the way to other stories, and the arguments do not.
+    const dark = try site.respond(arena, .GET, "/story/" ++ shown, "arg.word=y&global.theme=dark", local);
+    try testing.expect(std.mem.indexOf(u8, dark.body, "href=\"/story/misbehaving--fine?global.theme=dark\"") != null);
+    const darker = try site.respond(arena, .GET, "/preview/misbehaving--fine", "global.theme=dark", local);
+    try testing.expect(std.mem.indexOf(u8, darker.body, "<i>dark</i><p>fine</p>") != null);
 
     const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", "", local);
     try testing.expect(std.mem.indexOf(u8, panic.body, "the story panicked") != null);

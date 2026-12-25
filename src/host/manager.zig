@@ -12,7 +12,8 @@ pub const Page = struct {
     /// In the order of `lessThan`.
     stories: []const StoryInfo,
     revision: []const u8,
-    /// Only what differs from the story.
+    globals: []const zbook.protocol.Global = &.{},
+    /// Only what differs from the story and the defaults.
     view: View = .{},
     content: Content = .missing,
 
@@ -59,13 +60,15 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.open("h1", .{});
             try h.print("{s} / {s}", .{ s.title, s.name });
             try h.close("h1");
+            for (page.globals, 0..) |g, i| try global(&h, page, g, i);
+            if (page.globals.len > 0) try h.element("button", .{ .form = "view" }, "Apply");
             try h.open("a", .{ .href = preview, .target = "_blank" });
             try h.text("Open preview");
             try h.close("a");
             try h.close("header");
             try h.open("iframe", .{ .title = "Preview", .src = preview });
             try h.close("iframe");
-            if (s.args.len > 0) try controls(&h, page, s);
+            if (s.args.len + page.globals.len > 0) try controls(&h, page, s);
         },
         .missing => try h.element("p", .{ .class = "empty" }, "There is no story with this link. It may have been renamed."),
         .empty => try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig."),
@@ -82,13 +85,28 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     try h.finish();
 }
 
+/// A choice in the toolbar. It is part of the form that `controls` writes.
+fn global(h: *Html, page: Page, g: zbook.protocol.Global, i: usize) Error!void {
+    const chosen = page.view.global(g.name) orelse g.options[0];
+    try h.open("label", .{ .class = "global" });
+    try h.text(g.name);
+    try h.open("select", .{
+        .id = try std.fmt.allocPrint(page.arena, "global-{d}", .{i}),
+        .name = try std.fmt.allocPrint(page.arena, "global.{s}", .{g.name}),
+        .form = "view",
+    });
+    for (g.options) |option| try h.element("option", .{ .selected = std.mem.eql(u8, option, chosen) }, option);
+    try h.close("select");
+    try h.close("label");
+}
+
 /// A form that works by itself: sending it opens the story's address with the new arguments.
 fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
     const action = try std.fmt.allocPrint(page.arena, "/story/{s}", .{s.id});
-    try h.open("form", .{ .class = "controls", .action = action, .@"aria-label" = "Arguments" });
+    try h.open("form", .{ .id = "view", .class = "controls", .hidden = s.args.len == 0, .action = action, .@"aria-label" = "Arguments" });
     try h.open("header", .{});
     try h.element("h2", .{}, "Arguments");
-    if (page.view.args.len > 0) try h.element("a", .{ .href = action }, "Reset");
+    if (page.view.args.len > 0) try h.element("a", .{ .href = try storyLink(page, s) }, "Reset");
     try h.element("button", .{}, "Apply");
     try h.close("header");
     for (s.args, 0..) |arg, i| {
@@ -182,13 +200,18 @@ fn sidebar(h: *Html, page: Page, selected: ?StoryInfo) Error!void {
         }
         const current = if (selected) |sel| std.mem.eql(u8, sel.id, s.id) else false;
         try h.open("li", .{});
-        try h.open("a", .{ .href = try std.fmt.allocPrint(page.arena, "/story/{s}", .{s.id}), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
+        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
         try h.text(s.name);
         try h.close("a");
         try h.close("li");
     }
     while (depth > 0) : (depth -= 1) try closeGroup(h);
     try h.close("ul");
+}
+
+/// The story as it is, with the globals that are chosen now.
+fn storyLink(page: Page, s: StoryInfo) Error![]const u8 {
+    return std.fmt.allocPrint(page.arena, "/story/{s}{f}", .{ s.id, try page.view.shared(page.arena, page.globals) });
 }
 
 fn closeGroup(h: *Html) Html.Error!void {

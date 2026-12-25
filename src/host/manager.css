@@ -11,14 +11,18 @@ nav a:hover { background: light-dark(#e8eaee, #282b30); }
 nav a[aria-current] { background: var(--accent); color: light-dark(#fff, #062e6f); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 header a { color: var(--accent); white-space: nowrap; }
 iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 .controls { flex: none; max-height: 45%; overflow: auto; border-top: 1px solid var(--line); }
 .controls header { position: sticky; top: 0; justify-content: start; background: light-dark(#fff, #131417); }
 .controls button { margin-left: auto; }
-@media (scripting: enabled) { .controls button { display: none; } }
+@media (scripting: enabled) { button { display: none; } }
+[hidden] { display: none; }
+.global { display: flex; align-items: center; gap: 6px; }
+.global select { padding: 3px 6px; border: 1px solid #80868b; border-radius: 6px; font: inherit; color: inherit; background: light-dark(#fff, #1b1d21); }
+main > header h1 { margin-right: auto; }
 h2 { margin: 0; font-size: 14px; }
 .control { display: grid; grid-template-columns: minmax(80px, 200px) minmax(0, 1fr); gap: 16px; align-items: start; padding: 6px 16px; }
 .control > :first-child { padding: 4px 0; overflow-wrap: anywhere; }

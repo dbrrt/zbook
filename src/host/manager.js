@@ -20,9 +20,11 @@
   const swap = (next, selector) => {
     const old = document.querySelector(selector);
     const now = next.querySelector(selector);
+    const focused = old?.contains(document.activeElement) && document.activeElement.id;
     if (old && now) old.replaceWith(now);
     else if (old) old.remove();
     else if (now) document.querySelector("main").append(now);
+    if (focused) document.getElementById(focused)?.focus();
   };
 
   const show = (next) => {
@@ -45,9 +47,7 @@
       if (!next.querySelector("iframe")) return location.reload();
       // The preview reloads itself.
       show(next);
-      const focused = document.activeElement?.id;
-      swap(next, ".controls");
-      if (focused) document.getElementById(focused)?.focus();
+      swap(next, "#view");
     }, () => {});
   });
 
@@ -60,15 +60,15 @@
     if (turn !== newest || !frame || !next.querySelector("iframe")) return;
     history.replaceState(null, "", address);
     show(next);
-    swap(next, ".controls > header");
+    swap(next, "#view > header");
     const { scrollX, scrollY } = frame.contentWindow;
     frame.addEventListener("load", () => frame.contentWindow.scrollTo(scrollX, scrollY), { once: true });
     frame.contentWindow.location.replace(next.querySelector("iframe").getAttribute("src"));
   };
 
   document.addEventListener("input", ({ target }) => {
-    const form = target.closest(".controls");
-    if (!form) return;
+    const form = target.form;
+    if (form?.id !== "view") return;
     // Giving an argument a value means that it has one.
     if (target.name.startsWith("arg.")) {
       const none = form.elements["null." + target.name.slice(4)];

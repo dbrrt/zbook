@@ -38,6 +38,13 @@ dotted name, such as `author.name`.
 the story's own value for anything it cannot use, and says so in `refused`, as
 `{"name":"size","reason":"expected one of: small, large"}`.
 
+## Globals
+
+The index can also have `globals`, choices that apply to every story:
+`[{"name":"theme","options":["light","dark"]}]`. The first option is the default. A render request then has
+`"globals":[{"name":"theme","value":"dark"}]` with those that differ from it. Ones the renderer cannot use
+go into `refused` too.
+
 Any request can be answered with a failure, after which the renderer keeps running:
 
 ```json

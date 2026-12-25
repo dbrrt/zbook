@@ -8,7 +8,37 @@ const protocol = @import("protocol.zig");
 pub const Meta = struct {
     /// Where the component appears in the sidebar. Slashes make groups: "Forms/Button".
     title: []const u8,
+    /// Wrapped around every story in the file, inside the project's.
+    decorators: []const Decorator = &.{},
 };
+
+/// Writes something around a story: `try h.open(...); try scene.story(h); try h.close(...);`. The first
+/// decorator in a list is the outermost.
+pub const Decorator = *const fn (h: *Html, scene: Scene) anyerror!void;
+
+/// What a decorator is wrapped around.
+pub const Scene = struct {
+    globals: []const protocol.Setting,
+    rest: []const Decorator,
+    inner: *const anyopaque,
+    renderInner: *const fn (*const anyopaque, *Html) anyerror!void,
+
+    /// Writes the story, with any decorators further in.
+    pub fn story(s: Scene, h: *Html) anyerror!void {
+        if (s.rest.len == 0) return s.renderInner(s.inner, h);
+        var next = s;
+        next.rest = s.rest[1..];
+        return s.rest[0](h, next);
+    }
+
+    /// The chosen option of a global that the project declares.
+    pub fn global(s: Scene, name: []const u8) error{UnknownGlobal}![]const u8 {
+        for (s.globals) |g| if (std.mem.eql(u8, g.name, name)) return g.value.?;
+        return error.UnknownGlobal;
+    }
+};
+
+pub const Global = protocol.Global;
 
 /// One state of a component. `Args` is the struct its render function takes.
 pub fn Story(comptime Args: type) type {
@@ -20,6 +50,8 @@ pub fn Story(comptime Args: type) type {
         name: ?[]const u8 = null,
         /// Replaces the file's `render` for this story.
         render: ?*const fn (*Html, Args) anyerror!void = null,
+        /// Wrapped around this story only, inside the file's.
+        decorators: []const Decorator = &.{},
     };
 }
 
@@ -35,22 +67,36 @@ pub const Entry = struct {
 /// What to change about a story's arguments, and where to say what could not be.
 pub const Changes = struct {
     arena: std.mem.Allocator,
-    settings: []const protocol.Setting = &.{},
+    args: []const protocol.Setting = &.{},
+    /// A value for every global the project declares.
+    globals: []const protocol.Setting = &.{},
     refused: *std.ArrayList(protocol.Refusal),
 };
 
+/// The globals of `Project`, an imported file that may declare `globals` and `decorators` for all stories.
+pub fn globals(comptime Project: type) []const Global {
+    return comptime blk: {
+        const list: []const Global = if (@hasDecl(Project, "globals")) Project.globals else &.{};
+        for (list, 0..) |g, i| {
+            if (g.name.len == 0 or g.options.len == 0) @compileError("a global needs a name and at least one option");
+            for (list[0..i]) |other| if (std.mem.eql(u8, g.name, other.name)) @compileError("the global \"" ++ g.name ++ "\" is declared twice");
+        }
+        break :blk list;
+    };
+}
+
 /// Lists every public `Story` in `files`, a tuple of imported story files, in the order declared.
-pub fn index(comptime files: anytype) []const Entry {
+pub fn index(comptime Project: type, comptime files: anytype) []const Entry {
     return comptime blk: {
         @setEvalBranchQuota(100_000_000);
         var entries: []const Entry = &.{};
-        for (files) |File| entries = entries ++ fileEntries(File);
+        for (files) |File| entries = entries ++ fileEntries(Project, File);
         rejectDuplicates(entries);
         break :blk entries;
     };
 }
 
-fn fileEntries(comptime File: type) []const Entry {
+fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
     if (!@hasDecl(File, "meta")) @compileError(@typeName(File) ++ ": add `pub const meta: zbook.Meta = .{ .title = \"...\" };`");
     const meta: Meta = File.meta;
     var parts = std.mem.splitScalar(u8, meta.title, '/');
@@ -74,7 +120,7 @@ fn fileEntries(comptime File: type) []const Entry {
                     return args_of.describe(arena, value.args);
                 }
             }.describe,
-            .render = renderer(File, decl.name),
+            .render = renderer(Project, File, decl.name),
         }};
     }
     if (entries.len == 0) @compileError(@typeName(File) ++ ": no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`");
@@ -85,14 +131,24 @@ fn isStory(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @hasDecl(T, "StoryArgs") and T == Story(T.StoryArgs);
 }
 
-fn renderer(comptime File: type, comptime name: []const u8) *const fn (*Html, Changes) anyerror!void {
+fn renderer(comptime Project: type, comptime File: type, comptime name: []const u8) *const fn (*Html, Changes) anyerror!void {
     const story = @field(File, name);
     if (story.render == null and !@hasDecl(File, "render"))
         @compileError(@typeName(File) ++ ": \"" ++ name ++ "\" has nothing to render; add `pub fn render(h: *zbook.Html, args: Args) !void`");
+    const outer: []const Decorator = if (@hasDecl(Project, "decorators")) Project.decorators else &.{};
+    const meta: Meta = File.meta;
+    const Args = @TypeOf(story).StoryArgs;
     return &struct {
+        const decorators = outer ++ meta.decorators ++ story.decorators;
+
         fn call(h: *Html, changes: Changes) anyerror!void {
-            const args = try args_of.apply(changes.arena, story.args, changes.settings, changes.refused);
-            return if (comptime story.render) |own| own(h, args) else File.render(h, args);
+            const args = try args_of.apply(changes.arena, story.args, changes.args, changes.refused);
+            const scene: Scene = .{ .globals = changes.globals, .rest = decorators, .inner = &args, .renderInner = inner };
+            return scene.story(h);
+        }
+        fn inner(context: *const anyopaque, h: *Html) anyerror!void {
+            const args: *const Args = @ptrCast(@alignCast(context));
+            return if (comptime story.render) |own| own(h, args.*) else File.render(h, args.*);
         }
     }.call;
 }
@@ -155,7 +211,7 @@ const button = struct {
 };
 
 test "index lists public stories with stable ids" {
-    const entries = index(.{button});
+    const entries = index(struct {}, .{button});
     try testing.expectEqual(3, entries.len);
     try testing.expectEqualStrings("forms-date-picker--plain", entries[0].id);
     try testing.expectEqualStrings("Plain", entries[0].name);
@@ -170,10 +226,61 @@ test "a story renders with its args, or its own render function" {
     defer out.deinit();
     var h: Html = .init(&out.writer);
     var refused: std.ArrayList(protocol.Refusal) = .empty;
-    for (index(.{button})) |entry| try entry.render(&h, .{ .arena = testing.allocator, .refused = &refused });
+    for (index(struct {}, .{button})) |entry| try entry.render(&h, .{ .arena = testing.allocator, .refused = &refused });
     try testing.expectEqualStrings("<b>Go</b><i>Long</i><b>Go</b>", out.written());
 }
 
 test "no files give an empty index" {
-    try testing.expectEqual(0, index(.{}).len);
+    try testing.expectEqual(0, index(struct {}, .{}).len);
+}
+
+test "decorators nest from project to file to story" {
+    const wrap = struct {
+        fn in(comptime tag: []const u8) Decorator {
+            return &struct {
+                fn decorate(h: *Html, scene: Scene) !void {
+                    try h.open(tag, .{ .@"data-theme" = try scene.global("theme") });
+                    try scene.story(h);
+                    try h.close(tag);
+                }
+            }.decorate;
+        }
+        fn twice(h: *Html, scene: Scene) !void {
+            try scene.story(h);
+            try scene.story(h);
+        }
+        fn asks(_: *Html, scene: Scene) !void {
+            _ = try scene.global("nope");
+        }
+    };
+    const Args = struct { word: []const u8 = "x" };
+    const project = struct {
+        pub const globals: []const Global = &.{.{ .name = "theme", .options = &.{ "light", "dark" } }};
+        pub const decorators: []const Decorator = &.{ wrap.in("main"), wrap.in("section") };
+    };
+    const file = struct {
+        pub const meta: Meta = .{ .title = "A", .decorators = &.{wrap.in("div")} };
+        pub fn render(h: *Html, args: Args) !void {
+            try h.text(args.word);
+        }
+        pub const one: Story(Args) = .{ .args = .{}, .decorators = &.{ wrap.in("p"), wrap.twice } };
+        pub const bad: Story(Args) = .{ .args = .{}, .decorators = &.{wrap.asks} };
+    };
+    try testing.expectEqualStrings("theme", globals(project)[0].name);
+    try testing.expectEqual(0, globals(struct {}).len);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var h: Html = .init(&out.writer);
+    var refused: std.ArrayList(protocol.Refusal) = .empty;
+    const entries = index(project, .{file});
+    const changes: Changes = .{
+        .arena = testing.allocator,
+        .args = &.{.{ .name = "word", .value = "y" }},
+        .globals = &.{.{ .name = "theme", .value = "dark" }},
+        .refused = &refused,
+    };
+    try entries[0].render(&h, changes);
+    try testing.expectEqualStrings("<main data-theme=\"dark\"><section data-theme=\"dark\"><div data-theme=\"dark\">" ++
+        "<p data-theme=\"dark\">yy</p></div></section></main>", out.written());
+    try testing.expectError(error.UnknownGlobal, entries[1].render(&h, changes));
 }

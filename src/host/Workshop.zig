@@ -24,6 +24,7 @@ pub const Build = struct {
     renderer: Renderer,
     /// In the order of `manager.lessThan`.
     stories: []const protocol.StoryInfo = &.{},
+    globals: []const protocol.Global = &.{},
     users: u32 = 1,
 };
 
@@ -72,13 +73,14 @@ pub fn load(w: *Workshop, program: []const u8) !void {
     try cwd.createDirPath(w.io, w.store);
     cwd.copyFile(program, cwd, copy, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
 
-    const listed = switch (try new.renderer.ask(arena, .{ .list = .{} })) {
-        .answer => |answer| if (answer == .index) answer.index.stories else return w.fail(Renderer.explain(error.BadAnswer)),
+    const index = switch (try new.renderer.ask(arena, .{ .list = .{} })) {
+        .answer => |answer| if (answer == .index) answer.index else return w.fail(Renderer.explain(error.BadAnswer)),
         .problem => |p| return w.fail(try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output })),
     };
-    const stories = try arena.dupe(protocol.StoryInfo, listed);
+    const stories = try arena.dupe(protocol.StoryInfo, index.stories);
     std.mem.sort(protocol.StoryInfo, stories, {}, manager.lessThan);
     new.stories = stories;
+    new.globals = index.globals;
 
     unused = false;
     w.mutex.lockUncancelable(w.io);

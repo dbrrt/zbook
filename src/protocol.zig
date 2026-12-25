@@ -11,12 +11,12 @@ pub const max_frame = 16 * 1024 * 1024;
 pub const Request = union(enum) {
     hello: struct { version: u32 },
     list: struct {},
-    render: struct { id: []const u8, args: []const Setting = &.{} },
+    render: struct { id: []const u8, args: []const Setting = &.{}, globals: []const Setting = &.{} },
 };
 
 pub const Response = union(enum) {
     hello: struct { version: u32 },
-    index: struct { stories: []const StoryInfo },
+    index: struct { stories: []const StoryInfo, globals: []const Global = &.{} },
     rendered: struct {
         html: []const u8,
         /// Settings the story did not use.
@@ -46,6 +46,9 @@ pub const Arg = struct {
 
     pub const Type = enum { boolean, integer, number, text, choice, unsupported };
 };
+
+/// A choice that applies to every story, such as a theme. The first option is the default.
+pub const Global = struct { name: []const u8, options: []const []const u8 };
 
 pub const Setting = struct { name: []const u8, value: ?[]const u8 };
 

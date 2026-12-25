@@ -1,5 +1,5 @@
 //! What a URL says about how to show a story: `arg.<name>=<value>` changes an argument, and
-//! `null.<name>` empties an optional one.
+//! `null.<name>` empties an optional one. `global.<name>=<option>` applies to every story.
 const std = @import("std");
 const protocol = @import("zbook").protocol;
 const Setting = protocol.Setting;
@@ -7,6 +7,11 @@ const Setting = protocol.Setting;
 pub const View = struct {
     /// Each name appears once.
     args: []const Setting = &.{},
+    globals: []const Setting = &.{},
+
+    pub fn global(v: View, name: []const u8) ?[]const u8 {
+        return if (find(v.globals, name)) |g| g.value else null;
+    }
 
     pub fn arg(v: View, name: []const u8) ?Setting {
         return find(v.args, name);
@@ -15,25 +20,28 @@ pub const View = struct {
     /// Reads a query string, as a form or `write` makes them. Parameters it does not know are dropped.
     pub fn parse(arena: std.mem.Allocator, query: []const u8) error{OutOfMemory}!View {
         var args: std.ArrayList(Setting) = .empty;
+        var globals: std.ArrayList(Setting) = .empty;
         // A form sends an emptied argument's text as well. Emptying it wins, wherever it stands.
-        for ([_][]const u8{ "arg.", "null." }) |prefix| {
+        for ([_][]const u8{ "arg.", "null.", "global." }) |prefix| {
+            const list = if (prefix[0] == 'g') &globals else &args;
             var pairs = std.mem.tokenizeScalar(u8, query, '&');
-            while (pairs.next()) |pair| {
-                const equals = std.mem.indexOfScalar(u8, pair, '=') orelse pair.len;
-                const name = std.mem.cutPrefix(u8, try decode(arena, pair[0..equals]), prefix) orelse continue;
-                const value = if (prefix[0] == 'a') try decode(arena, pair[@min(equals + 1, pair.len)..]) else null;
-                for (args.items) |*a| {
-                    if (!std.mem.eql(u8, a.name, name)) continue;
-                    a.value = value;
+            while (pairs.next()) |item| {
+                const equals = std.mem.indexOfScalar(u8, item, '=') orelse item.len;
+                const name = std.mem.cutPrefix(u8, try decode(arena, item[0..equals]), prefix) orelse continue;
+                const value = if (prefix[0] == 'n') null else try decode(arena, item[@min(equals + 1, item.len)..]);
+                for (list.items) |*known| {
+                    if (!std.mem.eql(u8, known.name, name)) continue;
+                    known.value = value;
                     break;
-                } else try args.append(arena, .{ .name = name, .value = value });
+                } else try list.append(arena, .{ .name = name, .value = value });
             }
         }
-        return .{ .args = args.items };
+        return .{ .args = args.items, .globals = globals.items };
     }
 
-    /// Leaves out what is the same as the story's own arguments, and puts the rest in their order.
-    pub fn changes(v: View, arena: std.mem.Allocator, story: protocol.StoryInfo) error{OutOfMemory}!View {
+    /// Leaves out what is the same as the story's own arguments and the globals' defaults, and puts the
+    /// rest in their order.
+    pub fn changes(v: View, arena: std.mem.Allocator, story: protocol.StoryInfo, known: []const protocol.Global) error{OutOfMemory}!View {
         var args: std.ArrayList(Setting) = .empty;
         for (story.args) |own| if (v.arg(own.name)) |a| {
             const same = if (a.value) |x| if (own.value) |y| std.mem.eql(u8, x, y) else false else own.value == null and own.optional;
@@ -45,24 +53,45 @@ pub const View = struct {
                 if (std.mem.eql(u8, own.name, a.name)) break;
             } else try args.append(arena, a);
         }
-        return .{ .args = args.items };
+        var globals: std.ArrayList(Setting) = .empty;
+        try globals.appendSlice(arena, (try v.shared(arena, known)).globals);
+        for (v.globals) |g| {
+            for (known) |k| {
+                if (std.mem.eql(u8, k.name, g.name)) break;
+            } else try globals.append(arena, g);
+        }
+        return .{ .args = args.items, .globals = globals.items };
+    }
+
+    /// The part that moves along to other stories.
+    pub fn shared(v: View, arena: std.mem.Allocator, known: []const protocol.Global) error{OutOfMemory}!View {
+        var globals: std.ArrayList(Setting) = .empty;
+        for (known) |k| if (v.global(k.name)) |value| {
+            if (!std.mem.eql(u8, value, k.options[0])) try globals.append(arena, .{ .name = k.name, .value = value });
+        };
+        return .{ .globals = globals.items };
     }
 
     /// Writes the query string, with a leading "?" unless it is empty.
     pub fn write(v: View, out: *std.Io.Writer) std.Io.Writer.Error!void {
-        for (v.args, 0..) |a, i| {
-            try out.writeAll(if (i == 0) "?" else "&");
-            try out.writeAll(if (a.value == null) "null." else "arg.");
-            try encode(out, a.name);
-            try out.writeByte('=');
-            try encode(out, a.value orelse "1");
-        }
+        var separator: u8 = '?';
+        for (v.args) |a| try pair(out, &separator, if (a.value == null) "null." else "arg.", a.name, a.value orelse "1");
+        for (v.globals) |g| try pair(out, &separator, "global.", g.name, g.value orelse "");
     }
 
     pub fn format(v: View, out: *std.Io.Writer) std.Io.Writer.Error!void {
         return v.write(out);
     }
 };
+
+fn pair(out: *std.Io.Writer, separator: *u8, prefix: []const u8, name: []const u8, value: []const u8) std.Io.Writer.Error!void {
+    try out.writeByte(separator.*);
+    separator.* = '&';
+    try out.writeAll(prefix);
+    try encode(out, name);
+    try out.writeByte('=');
+    try encode(out, value);
+}
 
 fn find(settings: []const Setting, name: []const u8) ?Setting {
     for (settings) |s| if (std.mem.eql(u8, s.name, name)) return s;
@@ -93,6 +122,8 @@ const sample: protocol.StoryInfo = .{ .id = "a--b", .title = "A", .name = "B", .
     .{ .name = "limit", .type = .integer, .value = "7", .optional = true },
 } };
 
+const themes = [_]protocol.Global{ .{ .name = "theme", .options = &.{ "light", "dark" } }, .{ .name = "locale", .options = &.{ "en", "fr" } } };
+
 test "a form becomes the shortest link, which reads back the same" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
@@ -106,13 +137,15 @@ test "a form becomes the shortest link, which reads back the same" {
         .{ "arg.label=1%0D%0A2", "?arg.label=1%0A2" },
         .{ "arg.label=%FF%zz", "?arg.label=%EF%BF%BD%25zz" },
         .{ "arg.gone=x&utm=1&arg.on", "?arg.on=&arg.gone=x" },
+        .{ "global.locale=en&global.theme=dark&arg.on=true", "?arg.on=true&global.theme=dark" },
+        .{ "global.gone=x&global.locale=fr", "?global.locale=fr&global.gone=x" },
         .{ "arg.label=\u{e9}", "?arg.label=%C3%A9" },
     };
     for (cases) |case| {
-        const view = try (try View.parse(arena, case[0])).changes(arena, sample);
+        const view = try (try View.parse(arena, case[0])).changes(arena, sample, &themes);
         const link = try std.fmt.allocPrint(arena, "{f}", .{view});
         try testing.expectEqualStrings(case[1], link);
-        const again = try (try View.parse(arena, std.mem.trimStart(u8, link, "?"))).changes(arena, sample);
+        const again = try (try View.parse(arena, std.mem.trimStart(u8, link, "?"))).changes(arena, sample, &themes);
         try testing.expectEqualDeep(view, again);
     }
 }

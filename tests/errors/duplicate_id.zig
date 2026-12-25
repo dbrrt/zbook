@@ -11,4 +11,4 @@ const b = struct {
     pub const render = draw;
     pub const Big: zbook.Story(Args) = .{ .args = .{} };
 };
-export const count = zbook.index(.{ a, b }).len;
+export const count = zbook.index(struct {}, .{ a, b }).len;

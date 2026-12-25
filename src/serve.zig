@@ -4,22 +4,25 @@ const protocol = @import("protocol.zig");
 const story = @import("story.zig");
 const Html = @import("html.zig").Html;
 
-/// Answers the host until it closes standard input. `files` is a tuple of imported story files.
-pub fn serve(init: std.process.Init, comptime files: anytype) !void {
+/// Answers the host until it closes standard input. `files` is a tuple of imported story files, and
+/// `Project` one that applies to all of them, or an empty struct.
+pub fn serve(init: std.process.Init, comptime Project: type, comptime files: anytype) !void {
     var in_buffer: [4096]u8 = undefined;
     var in = std.Io.File.stdin().readerStreaming(init.io, &in_buffer);
     var out_buffer: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writerStreaming(init.io, &out_buffer);
-    try answer(init.gpa, &in.interface, &out.interface, comptime story.index(files));
+    try answer(init.gpa, &in.interface, &out.interface, .{ .entries = comptime story.index(Project, files), .globals = comptime story.globals(Project) });
 }
 
-pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, entries: []const story.Entry) !void {
+pub const Stories = struct { entries: []const story.Entry, globals: []const story.Global = &.{} };
+
+pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, stories: Stories) !void {
     var state: std.heap.ArenaAllocator = .init(gpa);
     defer state.deinit();
     const arena = state.allocator();
     var greeted = false;
     while (try protocol.read(protocol.Request, arena, in)) |request| : (_ = state.reset(.retain_capacity)) {
-        const response = try respond(arena, entries, request, &greeted);
+        const response = try respond(arena, stories, request, &greeted);
         const frame = protocol.encode(arena, response) catch |e| switch (e) {
             error.FrameTooLarge => try protocol.encode(arena, failure(.render_failed, "the story's HTML is larger than 16 MiB")),
             else => return e,
@@ -29,7 +32,7 @@ pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, e
     }
 }
 
-fn respond(arena: std.mem.Allocator, entries: []const story.Entry, request: protocol.Request, greeted: *bool) !protocol.Response {
+fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request, greeted: *bool) !protocol.Response {
     switch (request) {
         .hello => |hello| {
             if (hello.version != protocol.version) return failure(.version_mismatch, try std.fmt.allocPrint(
@@ -45,27 +48,52 @@ fn respond(arena: std.mem.Allocator, entries: []const story.Entry, request: prot
     switch (request) {
         .hello => unreachable,
         .list => {
-            const infos = try arena.alloc(protocol.StoryInfo, entries.len);
-            for (infos, entries) |*info, entry| info.* = .{
+            const infos = try arena.alloc(protocol.StoryInfo, stories.entries.len);
+            for (infos, stories.entries) |*info, entry| info.* = .{
                 .id = entry.id,
                 .title = entry.title,
                 .name = entry.name,
                 .args = try entry.args(arena),
             };
-            return .{ .index = .{ .stories = infos } };
+            return .{ .index = .{ .stories = infos, .globals = stories.globals } };
         },
         .render => |render| {
-            const entry = for (entries) |entry| {
+            const entry = for (stories.entries) |entry| {
                 if (std.mem.eql(u8, entry.id, render.id)) break entry;
             } else return failure(.unknown_story, "there is no story with this id");
             var html: std.Io.Writer.Allocating = .init(arena);
             var h: Html = .init(&html.writer);
             var refused: std.ArrayList(protocol.Refusal) = .empty;
-            entry.render(&h, .{ .arena = arena, .settings = render.args, .refused = &refused }) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the story returned error.{t}", .{e}));
+            entry.render(&h, .{
+                .arena = arena,
+                .args = render.args,
+                .globals = try choose(arena, stories.globals, render.globals, &refused),
+                .refused = &refused,
+            }) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the story returned error.{t}", .{e}));
             h.finish() catch return failure(.render_failed, try std.fmt.allocPrint(arena, "<{s}> was never closed", .{h.stack[h.depth - 1]}));
             return .{ .rendered = .{ .html = html.written(), .refused = refused.items } };
         },
     }
+}
+
+/// Gives every global a value: the one asked for if it is an option, and otherwise the first.
+fn choose(arena: std.mem.Allocator, globals: []const story.Global, asked: []const protocol.Setting, refused: *std.ArrayList(protocol.Refusal)) ![]const protocol.Setting {
+    const chosen = try arena.alloc(protocol.Setting, globals.len);
+    for (chosen, globals) |*c, g| c.* = .{ .name = g.name, .value = g.options[0] };
+    for (asked) |a| {
+        const reason = for (globals, chosen) |g, *c| {
+            if (!std.mem.eql(u8, g.name, a.name)) continue;
+            const wanted = a.value orelse "";
+            for (g.options) |option| {
+                if (!std.mem.eql(u8, option, wanted)) continue;
+                c.value = option;
+                break;
+            } else break try std.fmt.allocPrint(arena, "expected one of: {s}", .{try std.mem.join(arena, ", ", g.options)});
+            break null;
+        } else "there is no global with this name";
+        if (reason) |r| try refused.append(arena, .{ .name = a.name, .reason = r });
+    }
+    return chosen;
 }
 
 fn failure(code: protocol.Failure.Code, message: []const u8) protocol.Response {
@@ -96,7 +124,7 @@ fn converse(arena: std.mem.Allocator, requests: []const protocol.Request) ![]con
     for (requests) |r| try input.appendSlice(arena, try protocol.encode(arena, r));
     var in: std.Io.Reader = .fixed(input.items);
     var out: std.Io.Writer.Allocating = .init(arena);
-    try answer(testing.allocator, &in, &out.writer, story.index(.{sample}));
+    try answer(testing.allocator, &in, &out.writer, .{ .entries = story.index(struct {}, .{sample}) });
     var replies: std.Io.Reader = .fixed(out.written());
     var list: std.ArrayList(protocol.Response) = .empty;
     while (try protocol.read(protocol.Response, arena, &replies)) |r| try list.append(arena, r);
@@ -133,4 +161,21 @@ test "a version mismatch is explained and blocks other requests" {
     try testing.expectEqual(.version_mismatch, replies[0].failure.code);
     try testing.expect(std.mem.indexOf(u8, replies[0].failure.message, "protocol 99") != null);
     try testing.expectEqual(.bad_request, replies[1].failure.code);
+}
+
+test "globals fall back to their first option" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const arena = state.allocator();
+    const globals = [_]story.Global{ .{ .name = "theme", .options = &.{ "light", "dark" } }, .{ .name = "locale", .options = &.{ "en", "fr" } } };
+    var refused: std.ArrayList(protocol.Refusal) = .empty;
+    const chosen = try choose(arena, &globals, &.{
+        .{ .name = "locale", .value = "fr" },
+        .{ .name = "theme", .value = "blue" },
+        .{ .name = "nope", .value = "x" },
+    }, &refused);
+    try testing.expectEqualStrings("light", chosen[0].value.?);
+    try testing.expectEqualStrings("fr", chosen[1].value.?);
+    try testing.expectEqualStrings("expected one of: light, dark", refused.items[0].reason);
+    try testing.expectEqualStrings("there is no global with this name", refused.items[1].reason);
 }

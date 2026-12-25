@@ -4,6 +4,9 @@ const html = @import("html.zig");
 
 pub const Meta = story.Meta;
 pub const Story = story.Story;
+pub const Decorator = story.Decorator;
+pub const Scene = story.Scene;
+pub const Global = story.Global;
 pub const Html = html.Html;
 pub const Raw = html.Raw;
 pub const raw = html.raw;

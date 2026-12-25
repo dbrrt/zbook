@@ -4,6 +4,9 @@ pub const StoriesOptions = struct {
     /// Searched, with everything below it, for files that end in ".stories.zig". Relative to build.zig.
     /// Story files can import anything inside it.
     dir: []const u8,
+    /// A file in `dir`, relative to it, that applies to every story. It can declare `globals` and
+    /// `decorators`.
+    project: ?[]const u8 = null,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     /// Modules the stories and components import by name. "zbook" is always there.
@@ -24,7 +27,7 @@ pub fn addStories(b: *std.Build, options: StoriesOptions) void {
     const files = b.addWriteFiles();
     _ = files.addCopyDirectory(b.path(dir), dir, .{});
     const module = b.createModule(.{
-        .root_source_file = files.add("zbook_stories.zig", root(b, dir)),
+        .root_source_file = files.add("zbook_stories.zig", root(b, dir, options.project)),
         .target = options.target,
         .optimize = options.optimize,
         .imports = options.imports,
@@ -34,11 +37,12 @@ pub fn addStories(b: *std.Build, options: StoriesOptions) void {
     b.step("zbook-stories", "Build the stories for zbook").dependOn(&b.addInstallArtifact(exe, .{}).step);
 }
 
-fn root(b: *std.Build, dir: []const u8) []const u8 {
+fn root(b: *std.Build, dir: []const u8, project: ?[]const u8) []const u8 {
     const io = b.graph.io;
     const failed = "zbook: cannot read \"{s}\": {t}";
     var opened = b.build_root.handle.openDir(io, dir, .{ .iterate = true }) catch |e| std.debug.panic(failed, .{ dir, e });
     defer opened.close(io);
+    if (project) |file| opened.access(io, file, .{}) catch |e| std.debug.panic(failed, .{ b.pathJoin(&.{ dir, file }), e });
     var walker = opened.walk(b.allocator) catch @panic("OOM");
     defer walker.deinit();
     var names: std.ArrayList([]const u8) = .empty;
@@ -56,12 +60,17 @@ fn root(b: *std.Build, dir: []const u8) []const u8 {
     out.appendSlice(b.allocator,
         \\const std = @import("std");
         \\pub fn main(init: std.process.Init) !void {
-        \\    try @import("zbook").serve(init, .{
-        \\
+        \\    try @import("zbook").serve(init, 
     ) catch @panic("OOM");
-    for (names.items) |name| out.appendSlice(b.allocator, b.fmt("        @import(\"{f}/{f}\"),\n", .{ std.zig.fmtString(dir), std.zig.fmtString(name) })) catch @panic("OOM");
+    out.appendSlice(b.allocator, if (project) |file| importing(b, dir, file) else "struct {}") catch @panic("OOM");
+    out.appendSlice(b.allocator, ", .{\n") catch @panic("OOM");
+    for (names.items) |name| out.appendSlice(b.allocator, b.fmt("        {s},\n", .{importing(b, dir, name)})) catch @panic("OOM");
     out.appendSlice(b.allocator, "    });\n}\n") catch @panic("OOM");
     return out.items;
+}
+
+fn importing(b: *std.Build, dir: []const u8, file: []const u8) []const u8 {
+    return b.fmt("@import(\"{f}/{f}\")", .{ std.zig.fmtString(dir), std.zig.fmtString(file) });
 }
 
 pub fn build(b: *std.Build) void {

@@ -61,6 +61,29 @@ zbook shows a control for each field of `Args`: booleans, integers, floats, enum
 these, and structs of these. The address keeps what you change, so a copied link shows the same thing:
 `/story/status-badge--empty?arg.count=3`. A value that does not fit is reported and not used.
 
+### Decorators and globals
+
+A decorator writes something around a story. A global is a choice in the toolbar that stays as you move
+between stories. Put the ones for the whole project in one file, and name it in `build.zig` with
+`.project = "workshop.zig"`, relative to `.dir`:
+
+```zig
+// src/workshop.zig
+const zbook = @import("zbook");
+
+pub const globals: []const zbook.Global = &.{.{ .name = "theme", .options = &.{ "light", "dark" } }};
+pub const decorators: []const zbook.Decorator = &.{themed};
+
+fn themed(h: *zbook.Html, scene: zbook.Scene) !void {
+    try h.open("div", .{ .@"data-theme" = try scene.global("theme") });
+    try scene.story(h);
+    try h.close("div");
+}
+```
+
+`zbook.Meta` and each story take `.decorators` as well. The project's are outermost, then the file's, then
+the story's; in a list, the first is outermost.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as
