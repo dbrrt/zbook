@@ -5,7 +5,7 @@ pub const StoriesOptions = struct {
     /// Story files can import anything inside it.
     dir: []const u8,
     /// A file in `dir`, relative to it, that applies to every story. It can declare `globals`,
-    /// `decorators`, `head`, and `assets`.
+    /// `decorators`, `head`, `assets`, and `brand`.
     project: ?[]const u8 = null,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -47,7 +47,7 @@ fn root(b: *std.Build, dir: []const u8, project: ?[]const u8) []const u8 {
     defer walker.deinit();
     var names: std.ArrayList([]const u8) = .empty;
     while (walker.next(io) catch |e| std.debug.panic(failed, .{ dir, e })) |entry| {
-        if (entry.kind == .file and std.mem.endsWith(u8, entry.basename, ".stories.zig"))
+        if (entry.kind == .file and std.mem.endsWith(u8, entry.basename, ".zig"))
             names.append(b.allocator, b.dupe(entry.path)) catch @panic("OOM");
     }
     // Directory order differs between machines.
@@ -56,17 +56,37 @@ fn root(b: *std.Build, dir: []const u8, project: ?[]const u8) []const u8 {
             return std.mem.lessThan(u8, x, y);
         }
     }.less);
-    var out: std.ArrayList(u8) = .empty;
-    out.appendSlice(b.allocator,
+    var out: std.Io.Writer.Allocating = .init(b.allocator);
+    writeRoot(b, &out.writer, dir, project, names.items) catch @panic("OOM");
+    return out.written();
+}
+
+fn writeRoot(b: *std.Build, out: *std.Io.Writer, dir: []const u8, project: ?[]const u8, names: []const []const u8) !void {
+    try out.print(
         \\const std = @import("std");
+        \\pub const book: @import("zbook").Book = .{{
+        \\    .project = {s},
+        \\    .files = &.{{
+        \\
+    , .{if (project) |file| importing(b, dir, file) else "struct {}"});
+    for (names) |name| if (std.mem.endsWith(u8, name, ".stories.zig")) try out.print("        {s},\n", .{importing(b, dir, name)});
+    try out.writeAll(
+        \\    },
+        \\    .sources = &.{
+        \\
+    );
+    for (names) |name| {
+        const path = b.fmt("{f}/{f}", .{ std.zig.fmtString(dir), std.zig.fmtString(name) });
+        try out.print("        .{{ .path = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ path, path });
+    }
+    try out.writeAll(
+        \\    },
+        \\};
         \\pub fn main(init: std.process.Init) !void {
-        \\    try @import("zbook").serve(init, 
-    ) catch @panic("OOM");
-    out.appendSlice(b.allocator, if (project) |file| importing(b, dir, file) else "struct {}") catch @panic("OOM");
-    out.appendSlice(b.allocator, ", .{\n") catch @panic("OOM");
-    for (names.items) |name| out.appendSlice(b.allocator, b.fmt("        {s},\n", .{importing(b, dir, name)})) catch @panic("OOM");
-    out.appendSlice(b.allocator, "    });\n}\n") catch @panic("OOM");
-    return out.items;
+        \\    try @import("zbook").serve(init, book);
+        \\}
+        \\
+    );
 }
 
 fn importing(b: *std.Build, dir: []const u8, file: []const u8) []const u8 {
@@ -79,8 +99,10 @@ pub fn build(b: *std.Build) void {
 
     const zbook = b.addModule("zbook", .{ .root_source_file = b.path("src/zbook.zig"), .target = target, .optimize = optimize });
     const bolt = b.dependency("bolt", .{ .target = target, .optimize = optimize });
+    const site = b.addModule("site", .{ .root_source_file = b.path("src/site/site.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "zbook", .module = zbook }} });
     const host_imports = [_]std.Build.Module.Import{
         .{ .name = "zbook", .module = zbook },
+        .{ .name = "site", .module = site },
         .{ .name = "bolt", .module = bolt.module("bolt") },
     };
     const host = b.addExecutable(.{ .name = "zbook", .root_module = b.createModule(.{
@@ -93,6 +115,7 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run every test that needs no browser");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "library", .root_module = zbook })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "site", .root_module = site })).step);
 
     const fixture = b.addExecutable(.{ .name = "renderer-fixture", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/renderer.zig"),

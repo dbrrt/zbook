@@ -36,15 +36,14 @@ pub fn default(tool: zbook.protocol.Global, canvas: []const Setting) []const u8 
 }
 
 /// Writes what the preview needs into its head. The size is up to the frame around it.
-pub fn write(h: *zbook.Html, chosen: []const Setting, canvas: []const Setting) zbook.Html.Error!void {
+pub fn write(h: *zbook.Html, links: @import("site.zig").Links, chosen: []const Setting, canvas: []const Setting) zbook.Html.Error!void {
     for (tools[1..]) |tool| {
         const value = for (chosen) |c| {
             if (std.mem.eql(u8, c.name, tool.name)) break c.value orelse tool.options[0];
         } else default(tool, canvas);
         if (std.mem.eql(u8, value, tool.options[0])) continue;
         if (std.mem.eql(u8, tool.name, "measure")) {
-            try h.open("script", .{ .src = "/_zbook/measure.js", .@"defer" = true });
-            try h.close("script");
+            try @import("manager.zig").script(h, links, "measure.js");
             continue;
         }
         try h.open("style", .{});
@@ -78,12 +77,12 @@ test "the address outranks the story, and the story outranks the defaults" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     var h: zbook.Html = .init(&out.writer);
-    try write(&h, &.{}, &.{});
+    try write(&h, .{}, &.{}, &.{});
     try testing.expectEqualStrings("", out.written());
     const own = [_]Setting{ .{ .name = "background", .value = "dark" }, .{ .name = "zoom", .value = "</style>" } };
-    try write(&h, &.{}, &own);
+    try write(&h, .{}, &.{}, &own);
     try testing.expectEqualStrings("<style>html,body{background:#111!important}</style>", out.written());
     out.clearRetainingCapacity();
-    try write(&h, &.{ .{ .name = "background", .value = "none" }, .{ .name = "zoom", .value = "50" } }, &own);
+    try write(&h, .{}, &.{ .{ .name = "background", .value = "none" }, .{ .name = "zoom", .value = "50" } }, &own);
     try testing.expectEqualStrings("<style>html{zoom:50%}</style>", out.written());
 }

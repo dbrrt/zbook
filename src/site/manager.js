@@ -41,7 +41,7 @@
     // The next page starts with the same search.
     sessionStorage.setItem("zbook:search", box.value);
     try {
-      const { next } = await load("/search?" + new URLSearchParams(new FormData(box.form)));
+      const { next } = await load(box.form.action + "?" + new URLSearchParams(new FormData(box.form)));
       if (turn === search_turn) list(next);
     } catch {}
   };
@@ -59,13 +59,14 @@
   };
 
   document.addEventListener("zbook:changed", (event) => {
-    if (!document.querySelector("iframe")) return; // Nothing to keep, so reload.
+    if (!document.querySelector("#preview")) return; // Nothing to keep, so reload.
     event.preventDefault();
     load(location.href).then(({ next }) => {
-      if (!next.querySelector("iframe")) return location.reload();
+      if (!next.querySelector("#preview")) return location.reload();
       // The preview reloads itself.
       show(next);
       swap(next, "#view");
+      swap(next, "[data-panel=source]");
     }, () => {});
   });
 
@@ -74,19 +75,25 @@
   const send = async (form) => {
     const turn = ++newest;
     const { next, address } = await load(form.action + "?" + new URLSearchParams(new FormData(form)));
-    const frame = document.querySelector("iframe");
-    if (turn !== newest || !frame || !next.querySelector("iframe")) return;
+    const frame = document.querySelector("#preview");
+    if (turn !== newest || !frame || !next.querySelector("#preview")) return;
     history.replaceState(null, "", address);
     show(next);
     swap(next, "#view > header");
     const { scrollX, scrollY } = frame.contentWindow;
     frame.addEventListener("load", () => frame.contentWindow.scrollTo(scrollX, scrollY), { once: true });
     for (const name of ["width", "height"]) {
-      const value = next.querySelector("iframe").getAttribute(name);
+      const value = next.querySelector("#preview").getAttribute(name);
       if (value) frame.setAttribute(name, value);
       else frame.removeAttribute(name);
     }
-    frame.contentWindow.location.replace(next.querySelector("iframe").getAttribute("src"));
+    for (const id of ["#preview", "#html"]) {
+      const now = document.querySelector(id);
+      const address = new URL(next.querySelector(id).getAttribute("src"), location.href).href;
+      // A lazy frame that has not loaded yet has nothing to replace.
+      if (now.contentWindow.location.href === "about:blank") now.src = address;
+      else now.contentWindow.location.replace(address);
+    }
   };
 
   document.addEventListener("input", ({ target }) => {
@@ -126,14 +133,75 @@
     j: () => step(1),
     k: () => step(-1),
     r: () => document.querySelector("#view > header a")?.click(),
-    p: () => document.querySelector("iframe")?.focus(),
+    p: () => document.querySelector("#preview")?.focus(),
     "?": () => document.querySelector(".keys").toggleAttribute("open"),
   };
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     if (event.target === box && event.key === "Escape" && !box.value) return box.blur();
-    if (event.target.matches("input:not([type=checkbox]), textarea, select") || !Object.hasOwn(keys, event.key)) return;
+    if (event.target.matches("input:not([type=checkbox], [type=radio]), textarea, select") || !Object.hasOwn(keys, event.key)) return;
     event.preventDefault();
     keys[event.key]();
   });
+
+  const clear = () => document.querySelector("#log").replaceChildren();
+  addEventListener("message", ({ data, source, origin }) => {
+    if (origin !== location.origin || source !== document.querySelector("#preview")?.contentWindow || data?.zbook !== "action") return;
+    const log = document.querySelector("#log");
+    const item = document.createElement("li");
+    const type = document.createElement("b");
+    type.textContent = data.type;
+    item.append(type, ` ${data.target}`);
+    if (data.data) {
+      const code = document.createElement("code");
+      code.textContent = data.data;
+      item.append(" ", code);
+    }
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.append(item);
+    while (log.childElementCount > 200) log.firstElementChild.remove();
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  });
+  document.addEventListener("click", ({ target }) => target.id === "clear-log" && clear());
+
+  // The open panel, the look, and the layout outlast the page.
+  const remember = (name, value) => (value ? localStorage.setItem(name, value) : localStorage.removeItem(name));
+  const tab = document.getElementById("tab-" + sessionStorage.getItem("zbook:panel"));
+  if (tab) tab.checked = true;
+  for (const name of ["theme", "layout"]) {
+    const select = document.getElementById(name);
+    select.value = localStorage.getItem("zbook:" + name) ?? "";
+    select.addEventListener("change", () => {
+      remember("zbook:" + name, select.value);
+      document.documentElement.dataset[name] = select.value;
+      const html = document.querySelector("#html")?.contentDocument;
+      if (html) html.documentElement.dataset.theme = document.documentElement.dataset.theme ?? "";
+    });
+  }
+  document.addEventListener("change", ({ target }) => target.name === "panel" && sessionStorage.setItem("zbook:panel", target.value));
+
+  const bar = document.querySelector(".resize");
+  if (bar) {
+    const box = document.querySelector(".panels");
+    const right = () => document.documentElement.dataset.layout === "right";
+    const size = () => (right() ? box.offsetWidth : box.offsetHeight);
+    const resize = (pixels) => {
+      const most = right() ? innerWidth - 300 : innerHeight - 160;
+      const value = Math.round(Math.max(80, Math.min(pixels, most)));
+      document.documentElement.style.setProperty("--panels", value + "px");
+      bar.ariaValueNow = value;
+      localStorage.setItem("zbook:panels", value);
+    };
+    bar.ariaValueNow = size();
+    bar.addEventListener("pointerdown", (event) => bar.setPointerCapture(event.pointerId));
+    bar.addEventListener("pointermove", (event) => {
+      if (!bar.hasPointerCapture(event.pointerId)) return;
+      const edge = box.parentElement.getBoundingClientRect();
+      resize(right() ? edge.right - event.clientX : edge.bottom - event.clientY);
+    });
+    bar.addEventListener("keydown", ({ key }) => {
+      const by = { ArrowUp: 20, ArrowLeft: 20, ArrowDown: -20, ArrowRight: -20 }[key];
+      if (by) resize(size() + by);
+    });
+  }
 }

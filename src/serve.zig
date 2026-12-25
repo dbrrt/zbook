@@ -4,19 +4,35 @@ const protocol = @import("protocol.zig");
 const story = @import("story.zig");
 const Html = @import("html.zig").Html;
 
-/// Answers the host until it closes standard input. `files` is a tuple of imported story files, and
-/// `Project` one that applies to all of them, or an empty struct.
-pub fn serve(init: std.process.Init, comptime Project: type, comptime files: anytype) !void {
+/// Everything a renderer is made of. The build helper writes one.
+pub const Book = struct {
+    /// Every imported story file.
+    files: []const type,
+    /// An imported file that applies to all stories.
+    project: type = struct {},
+    /// The text of the files that descriptions and source code are read from.
+    sources: []const protocol.File = &.{},
+};
+
+/// Answers the host until it closes standard input.
+pub fn serve(init: std.process.Init, comptime book: Book) !void {
     var in_buffer: [4096]u8 = undefined;
     var in = std.Io.File.stdin().readerStreaming(init.io, &in_buffer);
     var out_buffer: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writerStreaming(init.io, &out_buffer);
-    try answer(init.gpa, &in.interface, &out.interface, .{
-        .entries = comptime story.index(Project, files),
-        .globals = comptime story.globals(Project),
+    try answer(init.gpa, &in.interface, &out.interface, comptime stories(book));
+}
+
+pub fn stories(comptime book: Book) Stories {
+    const Project = book.project;
+    return .{
+        .entries = story.index(Project, book.files),
+        .globals = story.globals(Project),
         .head = if (@hasDecl(Project, "head")) Project.head else null,
         .assets = if (@hasDecl(Project, "assets")) Project.assets else null,
-    });
+        .brand = if (@hasDecl(Project, "brand")) Project.brand else .{},
+        .sources = book.sources,
+    };
 }
 
 pub const Stories = struct {
@@ -24,15 +40,17 @@ pub const Stories = struct {
     globals: []const story.Global = &.{},
     head: ?*const fn (*Html) anyerror!void = null,
     assets: ?[]const u8 = null,
+    brand: protocol.Brand = .{},
+    sources: []const protocol.File = &.{},
 };
 
-pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, stories: Stories) !void {
+pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, book: Stories) !void {
     var state: std.heap.ArenaAllocator = .init(gpa);
     defer state.deinit();
     const arena = state.allocator();
     var greeted = false;
     while (try protocol.read(protocol.Request, arena, in)) |request| : (_ = state.reset(.retain_capacity)) {
-        const response = try respond(arena, stories, request, &greeted);
+        const response = try respond(arena, book, request, &greeted);
         const frame = protocol.encode(arena, response) catch |e| switch (e) {
             error.FrameTooLarge => try protocol.encode(arena, failure(.render_failed, "the story's HTML is larger than 16 MiB")),
             else => return e,
@@ -42,7 +60,7 @@ pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, s
     }
 }
 
-fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request, greeted: *bool) !protocol.Response {
+pub fn respond(arena: std.mem.Allocator, book: Stories, request: protocol.Request, greeted: *bool) !protocol.Response {
     switch (request) {
         .hello => |hello| {
             if (hello.version != protocol.version) return failure(.version_mismatch, try std.fmt.allocPrint(
@@ -58,23 +76,32 @@ fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request
     switch (request) {
         .hello => unreachable,
         .list => {
-            const infos = try arena.alloc(protocol.StoryInfo, stories.entries.len);
-            for (infos, stories.entries) |*info, entry| info.* = .{
+            const infos = try arena.alloc(protocol.StoryInfo, book.entries.len);
+            for (infos, book.entries) |*info, entry| info.* = .{
                 .id = entry.id,
                 .title = entry.title,
                 .name = entry.name,
                 .args = try entry.args(arena),
                 .canvas = entry.canvas,
                 .tags = entry.tags,
+                .actions = entry.actions,
+                .origin = entry.origin,
             };
             var head: std.Io.Writer.Allocating = .init(arena);
             var h: Html = .init(&head.writer);
-            if (stories.head) |write| write(&h) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the project's head returned error.{t}", .{e}));
+            if (book.head) |write| write(&h) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the project's head returned error.{t}", .{e}));
             h.finish() catch return failure(.render_failed, try std.fmt.allocPrint(arena, "the project's head never closed <{s}>", .{h.stack[h.depth - 1]}));
-            return .{ .index = .{ .stories = infos, .globals = stories.globals, .head = head.written(), .assets = stories.assets } };
+            return .{ .index = .{
+                .stories = infos,
+                .globals = book.globals,
+                .head = head.written(),
+                .assets = book.assets,
+                .brand = book.brand,
+                .sources = book.sources,
+            } };
         },
         .render => |render| {
-            const entry = for (stories.entries) |entry| {
+            const entry = for (book.entries) |entry| {
                 if (std.mem.eql(u8, entry.id, render.id)) break entry;
             } else return failure(.unknown_story, "there is no story with this id");
             var html: std.Io.Writer.Allocating = .init(arena);
@@ -83,7 +110,7 @@ fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request
             entry.render(&h, .{
                 .arena = arena,
                 .args = render.args,
-                .globals = try choose(arena, stories.globals, render.globals, &refused),
+                .globals = try choose(arena, book.globals, render.globals, &refused),
                 .refused = &refused,
             }) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the story returned error.{t}", .{e}));
             h.finish() catch return failure(.render_failed, try std.fmt.allocPrint(arena, "<{s}> was never closed", .{h.stack[h.depth - 1]}));

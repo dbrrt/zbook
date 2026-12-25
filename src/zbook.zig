@@ -11,11 +11,15 @@ pub const Global = story.Global;
 pub const Html = html.Html;
 pub const Raw = html.Raw;
 pub const raw = html.raw;
+pub const escape = html.escape;
+pub const Brand = protocol.Brand;
 pub const serve = @import("serve.zig").serve;
+pub const Book = @import("serve.zig").Book;
 
 /// For the host. Story files do not need these.
 pub const protocol = @import("protocol.zig");
 pub const Entry = story.Entry;
+pub const renderer = @import("serve.zig");
 pub const index = story.index;
 
 test {

@@ -1,4 +1,4 @@
-# Render protocol, version 2
+# Render protocol, version 3
 
 zbook does not run stories itself. It starts a **renderer**, a program that knows some stories, and
 talks to it over the renderer's standard input and output. `zbook.serve` is the renderer for Zig
@@ -14,7 +14,7 @@ Each message is an object with one field, which names the message.
 
 | Request | Answer |
 |---------|--------|
-| `{"hello":{"version":2}}` | `{"hello":{"version":2}}` |
+| `{"hello":{"version":3}}` | `{"hello":{"version":3}}` |
 | `{"list":{}}` | `{"index":{"stories":[{"id":"forms-button--primary","title":"Forms/Button","name":"Primary","args":[]}]}}` |
 | `{"render":{"id":"forms-button--primary","args":[]}}` | `{"rendered":{"html":"<button>Save</button>","refused":[]}}` |
 
@@ -68,10 +68,21 @@ Any request can be answered with a failure, after which the renderer keeps runni
 | `unknown_story` | There is no story with this id |
 | `render_failed` | The story reported an error; the message is shown to the user |
 
-## Head and assets
+## Descriptions, source, and actions
+
+A story can have `about`, a text about its component, `description`, a text about itself, and `source`, as
+`{"path":"src/button.stories.zig","line":7,"code":"pub const primary ..."}`. Each argument can have a
+`description` too. `actions` lists the browser events that zbook logs; without it, those are `click`,
+`input`, and `submit`.
+
+The renderer for Zig stories gives `origin` for each story and `sources` for the index instead, and zbook
+reads the texts out of the sources. Other renderers should not use these two.
+
+## Head, assets, and brand
 
 The index can have `head`, markup for the head of every preview, and `assets`, a directory relative to where
 the renderer runs. zbook serves the files in it under `/assets/`.
+`brand` is `{"name":"Acme","logo":"logo.svg"}`, where the logo is one of the assets.
 
 ## Stopping
 

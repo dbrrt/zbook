@@ -3,7 +3,7 @@
 const std = @import("std");
 const protocol = @import("zbook").protocol;
 const Renderer = @import("Renderer.zig");
-const manager = @import("manager.zig");
+const docs = @import("docs.zig");
 const Workshop = @This();
 
 gpa: std.mem.Allocator,
@@ -22,11 +22,8 @@ loads: u32 = 0,
 pub const Build = struct {
     state: std.heap.ArenaAllocator,
     renderer: Renderer,
-    /// In the order of `manager.lessThan`.
-    stories: []const protocol.StoryInfo = &.{},
-    globals: []const protocol.Global = &.{},
-    head: []const u8 = "",
-    assets: ?[]const u8 = null,
+    /// Its stories are in the order of the sidebar.
+    index: protocol.Index = .{ .stories = &.{} },
     users: u32 = 1,
 };
 
@@ -83,12 +80,7 @@ pub fn load(w: *Workshop, program: []const u8) !void {
         },
         .problem => |p| return w.fail(try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output })),
     };
-    const stories = try arena.dupe(protocol.StoryInfo, listed.stories);
-    std.mem.sort(protocol.StoryInfo, stories, {}, manager.lessThan);
-    new.stories = stories;
-    new.globals = listed.globals;
-    new.head = listed.head;
-    new.assets = listed.assets;
+    new.index = try docs.describe(arena, listed);
 
     unused = false;
     w.mutex.lockUncancelable(w.io);

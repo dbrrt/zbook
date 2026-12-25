@@ -128,7 +128,7 @@ const Watcher = struct {
         }
         // Only this thread changes these.
         if (w.workshop.problem) |problem| return std.debug.print("{s}\nThe stories did not build. Waiting for a change.\n", .{problem});
-        const count = w.workshop.current.?.stories.len;
+        const count = w.workshop.current.?.index.stories.len;
         std.debug.print("Showing {d} {s}.\n", .{ count, if (count == 1) "story" else "stories" });
     }
 };

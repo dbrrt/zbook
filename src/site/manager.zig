@@ -1,20 +1,22 @@
 //! The page around the preview: a sidebar with every story, and a frame showing the selected one.
 const std = @import("std");
 const zbook = @import("zbook");
-const StoryInfo = zbook.protocol.StoryInfo;
 const Html = zbook.Html;
 const canvas = @import("canvas.zig");
 const search = @import("search.zig");
 const View = @import("view.zig").View;
+const protocol = zbook.protocol;
+const StoryInfo = protocol.StoryInfo;
+const Links = @import("site.zig").Links;
 
 pub const Error = Html.Error || error{OutOfMemory};
 
 pub const Page = struct {
     arena: std.mem.Allocator,
-    /// In the order of `lessThan`.
-    stories: []const StoryInfo,
+    links: Links = .{},
+    /// Its stories are in the order of `lessThan`.
+    book: protocol.Index,
     revision: []const u8,
-    globals: []const zbook.protocol.Global = &.{},
     /// Only what differs from the story and the defaults.
     view: View = .{},
     content: Content = .missing,
@@ -34,35 +36,78 @@ pub const Page = struct {
         /// Nothing has been built yet; this is why.
         problem: []const u8,
     };
+
+    /// The address of a page of this kind. Every address with an id is made here.
+    pub fn link(page: Page, comptime kind: []const u8, id: []const u8, view: View) error{OutOfMemory}![]const u8 {
+        return std.fmt.allocPrint(page.arena, "{s}" ++ kind ++ "/{s}{s}{f}", .{ page.links.root, id, page.links.tail, view });
+    }
+
+    /// The story as it is, with the choices that move along.
+    fn story(page: Page, s: StoryInfo) error{OutOfMemory}![]const u8 {
+        return page.link("story", s.id, try page.view.shared(page.arena, page.book.globals));
+    }
 };
 
-pub fn write(out: *std.Io.Writer, page: Page) Error!void {
-    const selected = if (page.content == .story) page.content.story else null;
-    var h: Html = .init(out);
-    try out.writeAll("<!doctype html>");
+/// Writes the start of a page up to where its head can go on.
+pub fn begin(h: *Html, links: Links, title: []const u8, style: ?[]const u8) Html.Error!void {
+    try h.out.writeAll("<!doctype html>");
     try h.open("html", .{ .lang = "en" });
     try h.open("head", .{});
     try h.open("meta", .{ .charset = "utf-8" });
     try h.open("meta", .{ .name = "viewport", .content = "width=device-width, initial-scale=1" });
-    try h.open("title", .{});
-    if (selected) |s| try h.print("{s} / {s} - ", .{ s.title, s.name });
-    try h.text("zbook");
-    try h.close("title");
-    try h.open("link", .{ .rel = "stylesheet", .href = "/_zbook/manager.css" });
-    try liveScript(&h, page.revision);
-    try h.open("script", .{ .src = "/_zbook/manager.js", .@"defer" = true });
-    try h.close("script");
+    try h.element("title", .{}, title);
+    if (style) |name| {
+        try h.out.writeAll("<script src=\"");
+        try zbook.escape(h.out, links.root);
+        try h.out.writeAll("_zbook/theme.js\"></script>");
+        try stylesheet(h, links, name);
+    }
+}
+
+pub fn stylesheet(h: *Html, links: Links, name: []const u8) Html.Error!void {
+    try h.out.writeAll("<link rel=\"stylesheet\" href=\"");
+    try zbook.escape(h.out, links.root);
+    try h.out.print("_zbook/{s}\">", .{name});
+}
+
+pub fn script(h: *Html, links: Links, name: []const u8) Html.Error!void {
+    try h.out.writeAll("<script defer src=\"");
+    try zbook.escape(h.out, links.root);
+    try h.out.print("_zbook/{s}\"></script>", .{name});
+}
+
+/// Reloads the page when `revision` is no longer the newest.
+pub fn liveScript(h: *Html, links: Links, revision: []const u8) Html.Error!void {
+    try h.out.writeAll("<script defer data-revision=\"");
+    try zbook.escape(h.out, revision);
+    try h.out.writeAll("\" src=\"");
+    try zbook.escape(h.out, links.root);
+    try h.out.writeAll("_zbook/live.js\"></script>");
+}
+
+pub fn write(out: *std.Io.Writer, page: Page) Error!void {
+    const selected = if (page.content == .story) page.content.story else null;
+    var h: Html = .init(out);
+    const title = if (selected) |x| try std.fmt.allocPrint(page.arena, "{s} / {s} - {s}", .{ x.title, x.name, page.book.brand.name }) else page.book.brand.name;
+    try begin(&h, page.links, title, "manager.css");
+    try liveScript(&h, page.links, page.revision);
+    try script(&h, page.links, "manager.js");
     try h.close("head");
     try h.open("body", .{});
 
-    try h.open("nav", .{ .@"aria-label" = "Stories" });
-    try h.element("strong", .{ .class = "brand" }, "zbook");
+    // Only small screens hide the sidebar, and only they show this.
+    try h.element("button", .{ .class = "menu", .popovertarget = "sidebar" }, "Stories");
+    try h.open("nav", .{ .id = "sidebar", .popover = "auto", .@"aria-label" = "Stories" });
+    try h.open("strong", .{ .class = "brand" });
+    if (page.book.brand.logo) |logo| try h.open("img", .{ .src = try std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, logo }), .alt = "" });
+    try h.text(page.book.brand.name);
+    try h.close("strong");
     try h.open("search", .{});
-    try h.open("form", .{ .id = "search", .action = "/search" });
+    try h.open("form", .{ .id = "search", .action = try std.fmt.allocPrint(page.arena, "{s}search{s}", .{ page.links.root, page.links.tail }) });
     try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Search", .@"aria-label" = "Search stories", .autocomplete = "off" });
     try h.close("form");
     try h.close("search");
-    const found = try search.find(page.arena, page.stories, page.query);
+    const found = try search.find(page.arena, page.book.stories, page.query);
     try h.open("div", .{ .id = "stories" });
     try sidebar(&h, page, found);
     try h.close("div");
@@ -82,17 +127,31 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     }
     try h.close("dl");
     try h.close("details");
+    try h.open("div", .{ .class = "settings" });
+    try h.open("label", .{});
+    try h.text("Look ");
+    try h.open("select", .{ .id = "theme" });
+    for ([_][2][]const u8{ .{ "", "As the system" }, .{ "light", "Light" }, .{ "dark", "Dark" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
+    try h.close("select");
+    try h.close("label");
+    try h.open("label", .{});
+    try h.text("Panels ");
+    try h.open("select", .{ .id = "layout" });
+    for ([_][2][]const u8{ .{ "", "Below" }, .{ "right", "On the right" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
+    try h.close("select");
+    try h.close("label");
+    try h.close("div");
     try h.close("nav");
 
     try h.open("main", .{});
     switch (page.content) {
         .story => |s| {
-            const preview = try std.fmt.allocPrint(page.arena, "/preview/{s}{f}", .{ s.id, page.view });
+            const preview = try page.link("preview", s.id, page.view);
             try h.open("header", .{});
             try h.open("h1", .{});
             try h.print("{s} / {s}", .{ s.title, s.name });
             try h.close("h1");
-            for (page.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
+            for (page.book.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
             for (canvas.tools) |t| try choice(&h, page, "view", t, page.view.tool(t.name) orelse canvas.default(t, s.canvas));
             try h.element("button", .{ .form = "view" }, "Apply");
             try h.open("a", .{ .href = preview, .target = "_blank" });
@@ -102,6 +161,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             const size = canvas.size(page.view.tool("size") orelse canvas.default(canvas.tools[0], s.canvas));
             try h.open("div", .{ .class = "canvas" });
             try h.open("iframe", .{
+                .id = "preview",
                 .title = "Preview",
                 .src = preview,
                 .width = if (size) |x| x.width else null,
@@ -109,7 +169,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             });
             try h.close("iframe");
             try h.close("div");
-            try controls(&h, page, s);
+            try panels(&h, page, s);
         },
         .search => {
             try h.open("p", .{ .class = "empty" });
@@ -132,7 +192,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
 }
 
 /// A choice in the toolbar. It is part of the form that `controls` writes.
-fn choice(h: *Html, page: Page, comptime kind: []const u8, g: zbook.protocol.Global, chosen: []const u8) Error!void {
+fn choice(h: *Html, page: Page, comptime kind: []const u8, g: protocol.Global, chosen: []const u8) Error!void {
     const name = try std.fmt.allocPrint(page.arena, kind ++ ".{s}", .{g.name});
     try h.open("label", .{ .class = "choice" });
     try h.text(g.name);
@@ -147,13 +207,66 @@ fn choice(h: *Html, page: Page, comptime kind: []const u8, g: zbook.protocol.Glo
     try h.close("label");
 }
 
+const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "source", "Source" }, .{ "html", "HTML" } };
+
+/// Works without a script: the chosen radio button decides which panel the stylesheet shows.
+fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
+    try h.open("div", .{ .class = "resize", .role = "separator", .tabindex = 0, .@"aria-label" = "Size of the panels", .@"aria-orientation" = "horizontal", .@"aria-valuemin" = 80, .@"aria-valuemax" = 2000, .@"aria-valuenow" = 280 });
+    try h.close("div");
+    try h.open("section", .{ .class = "panels", .@"aria-label" = "Panels" });
+    try h.open("fieldset", .{ .class = "tabs" });
+    try h.element("legend", .{}, "Show");
+    for (tabs, 0..) |tab, i| {
+        const id = try std.fmt.allocPrint(page.arena, "tab-{s}", .{tab[0]});
+        try h.open("input", .{ .type = "radio", .name = "panel", .id = id, .value = tab[0], .checked = i == 0 });
+        try h.element("label", .{ .@"for" = id }, tab[1]);
+    }
+    try h.close("fieldset");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "arguments" });
+    try controls(h, page, s);
+    try h.close("div");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "actions" });
+    try h.open("noscript", .{});
+    try h.element("p", .{ .class = "note" }, "Logging what happens in the preview needs JavaScript.");
+    try h.close("noscript");
+    try h.open("p", .{ .class = "note" });
+    if (s.actions.len == 0) try h.text("This story logs no events.") else {
+        try h.text("Logs ");
+        for (s.actions, 0..) |action, i| try h.print("{s}{s}", .{ if (i == 0) "" else ", ", action });
+        try h.text(" ");
+        try h.element("button", .{ .type = "button", .id = "clear-log" }, "Clear");
+    }
+    try h.close("p");
+    try h.open("ol", .{ .id = "log", .role = "log", .tabindex = 0, .@"aria-label" = "Actions" });
+    try h.close("ol");
+    try h.close("div");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "source" });
+    if (s.source) |source| {
+        try h.open("p", .{ .class = "note" });
+        try h.print("{s}:{d}", .{ source.path, source.line });
+        try h.close("p");
+        try h.element("pre", .{ .tabindex = 0 }, source.code);
+    } else try h.element("p", .{ .class = "note" }, "The program that renders this story does not say where it is written.");
+    try h.close("div");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "html" });
+    // Loaded once it is visible, so that nothing renders twice for a panel nobody looks at.
+    try h.open("iframe", .{ .id = "html", .title = "HTML", .loading = "lazy", .src = try page.link("html", s.id, page.view) });
+    try h.close("iframe");
+    try h.close("div");
+    try h.close("section");
+}
+
 /// A form that works by itself: sending it opens the story's address with the new arguments.
 fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
-    const action = try std.fmt.allocPrint(page.arena, "/story/{s}", .{s.id});
-    try h.open("form", .{ .id = "view", .class = "controls", .hidden = s.args.len == 0, .action = action, .@"aria-label" = "Arguments" });
+    const action = try page.link("story", s.id, .{});
+    try h.open("form", .{ .id = "view", .class = "controls", .action = action, .@"aria-label" = "Arguments" });
     try h.open("header", .{});
     try h.element("h2", .{}, "Arguments");
-    if (page.view.args.len > 0) try h.element("a", .{ .href = try storyLink(page, s) }, "Reset");
+    if (page.view.args.len > 0) try h.element("a", .{ .href = try page.story(s) }, "Reset");
     try h.element("button", .{}, "Apply");
     try h.close("header");
     for (s.args, 0..) |arg, i| {
@@ -163,14 +276,14 @@ fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
         const name = try std.fmt.allocPrint(page.arena, "arg.{s}", .{arg.name});
         try h.open("div", .{ .class = "control" });
         if (arg.type == .unsupported) {
-            try h.element("span", .{}, arg.name);
+            try h.element("span", .{ .title = described(arg) }, arg.name);
             try h.open("span", .{ .class = "note" });
             try h.print("Set in the story only. There is no control for {s}.", .{arg.note});
             try h.close("span");
             try h.close("div");
             continue;
         }
-        try h.element("label", .{ .@"for" = id }, arg.name);
+        try h.element("label", .{ .@"for" = id, .title = described(arg) }, arg.name);
         try h.open("span", .{ .class = "value" });
         try control(h, arg, id, name, value);
         if (arg.optional) {
@@ -182,10 +295,15 @@ fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
         try h.close("span");
         try h.close("div");
     }
+    if (s.args.len == 0) try h.element("p", .{ .class = "note" }, "This story takes no arguments.");
     try h.close("form");
 }
 
-fn control(h: *Html, arg: zbook.protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Html.Error!void {
+fn described(arg: protocol.Arg) ?[]const u8 {
+    return if (arg.description.len > 0) arg.description else null;
+}
+
+fn control(h: *Html, arg: protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Html.Error!void {
     const text = value orelse "";
     switch (arg.type) {
         .unsupported => unreachable,
@@ -220,26 +338,20 @@ fn control(h: *Html, arg: zbook.protocol.Arg, id: []const u8, name: []const u8, 
     }
 }
 
-/// Reloads the page when `revision` is no longer the newest.
-pub fn liveScript(h: *Html, revision: []const u8) Html.Error!void {
-    try h.open("script", .{ .src = "/_zbook/live.js", .@"data-revision" = revision, .@"defer" = true });
-    try h.close("script");
-}
-
 /// All stories as a tree, or the ones that match the search as a list.
 fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
     // Sent along with a search, so that its links keep them.
-    const kept = try page.view.shared(page.arena, page.globals);
+    const kept = try page.view.shared(page.arena, page.book.globals);
     if (page.at) |id| try h.open("input", .{ .type = "hidden", .form = "search", .name = "at", .value = id });
     for (kept.globals) |g| try hidden(h, page, "global.{s}", g);
     for (kept.tools) |t| try hidden(h, page, "view.{s}", t);
 
     var tags: std.StringArrayHashMapUnmanaged(void) = .empty;
-    for (page.stories) |s| for (s.tags) |tag| try tags.put(page.arena, tag, {});
+    for (page.book.stories) |s| for (s.tags) |tag| try tags.put(page.arena, tag, {});
     if (tags.count() > 0) {
         try h.open("p", .{ .class = "tags" });
         for (tags.keys()) |tag| {
-            const link = try std.fmt.allocPrint(page.arena, "/search?q=tag:{s}", .{try encoded(page.arena, tag)});
+            const link = try std.fmt.allocPrint(page.arena, "{s}search{s}?q=tag:{s}", .{ page.links.root, page.links.tail, try encoded(page.arena, tag) });
             try h.element("a", .{ .href = link, .@"data-tag" = tag }, tag);
         }
         try h.close("p");
@@ -249,7 +361,7 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
     try h.open("ul", .{ .class = "found" });
     for (found) |s| {
         try h.open("li", .{});
-        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = isAt(page, s) });
+        try h.open("a", .{ .href = try page.story(s), .@"aria-current" = isAt(page, s) });
         try h.element("small", .{}, s.title);
         try h.text(" ");
         try h.text(s.name);
@@ -259,7 +371,7 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
     try h.close("ul");
 }
 
-fn hidden(h: *Html, page: Page, comptime name: []const u8, setting: zbook.protocol.Setting) Error!void {
+fn hidden(h: *Html, page: Page, comptime name: []const u8, setting: protocol.Setting) Error!void {
     try h.open("input", .{ .type = "hidden", .form = "search", .name = try std.fmt.allocPrint(page.arena, name, .{setting.name}), .value = setting.value });
 }
 
@@ -279,7 +391,7 @@ fn tree(h: *Html, page: Page) Error!void {
     var title: []const u8 = "";
     var depth: usize = 0;
     try h.open("ul", .{});
-    for (page.stories) |s| {
+    for (page.book.stories) |s| {
         if (depth == 0 or !std.mem.eql(u8, s.title, title)) {
             const shared = if (depth == 0) 0 else sharedParts(title, s.title);
             while (depth > shared) : (depth -= 1) try closeGroup(h);
@@ -294,18 +406,13 @@ fn tree(h: *Html, page: Page) Error!void {
             title = s.title;
         }
         try h.open("li", .{});
-        try h.open("a", .{ .href = try storyLink(page, s), .@"aria-current" = isAt(page, s) });
+        try h.open("a", .{ .href = try page.story(s), .@"aria-current" = isAt(page, s) });
         try h.text(s.name);
         try h.close("a");
         try h.close("li");
     }
     while (depth > 0) : (depth -= 1) try closeGroup(h);
     try h.close("ul");
-}
-
-/// The story as it is, with the globals that are chosen now.
-fn storyLink(page: Page, s: StoryInfo) Error![]const u8 {
-    return std.fmt.allocPrint(page.arena, "/story/{s}{f}", .{ s.id, try page.view.shared(page.arena, page.globals) });
 }
 
 fn closeGroup(h: *Html) Html.Error!void {
@@ -345,7 +452,7 @@ const testing = std.testing;
 
 fn render(arena: std.mem.Allocator, stories: []const StoryInfo, selected: ?StoryInfo) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
-    try write(&out.writer, .{ .arena = arena, .stories = stories, .revision = "1", .at = if (selected) |s| s.id else null, .content = if (selected) |s| .{ .story = s } else .empty });
+    try write(&out.writer, .{ .arena = arena, .book = .{ .stories = stories }, .revision = "1", .at = if (selected) |s| s.id else null, .content = if (selected) |s| .{ .story = s } else .empty });
     return out.written();
 }
 
@@ -369,7 +476,7 @@ test "groups nest, and only the selected story is current" {
         "<li><a href=\"/story/forms-button--c\">&lt;C&gt;</a></li></ul></details></li>" ++
         "<li><details open><summary>Button Extra</summary><ul><li><a href=\"/story/forms-button-extra--e\">E</a></li></ul></details></li>" ++
         "</ul></details></li></ul>", html[start..std.mem.indexOf(u8, html, "</div>").?]);
-    try testing.expect(std.mem.indexOf(u8, html, "<iframe title=\"Preview\" src=\"/preview/forms-button--b\">") != null);
+    try testing.expect(std.mem.indexOf(u8, html, "<iframe id=\"preview\" title=\"Preview\" src=\"/preview/forms-button--b\">") != null);
 }
 
 test "an empty workshop says what to do" {

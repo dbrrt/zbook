@@ -24,6 +24,7 @@ pub const Outcome = union(enum) {
 };
 
 const max_output = 64 * 1024;
+const trace_ms = 30_000;
 
 /// The outcome lives in `arena`.
 pub fn ask(r: *Renderer, arena: std.mem.Allocator, request: protocol.Request) error{OutOfMemory}!Outcome {
@@ -106,9 +107,11 @@ fn readAll(r: *Renderer, arena: std.mem.Allocator, buffer: []u8, deadline: i64) 
     };
     var filled: usize = 0;
     while (filled < buffer.len) {
-        const left = deadline - r.now();
-        if (left <= 0) return error.TimedOut;
-        if ((std.posix.poll(&fds, @intCast(left)) catch return error.Stopped) == 0) return error.TimedOut;
+        // Writing the trace of a panic can take seconds on a busy machine. It is a crash, not a slow story.
+        const panicked = std.mem.indexOf(u8, r.output.items, "panic: ") != null;
+        const left = deadline + @as(i64, if (panicked) trace_ms else 0) - r.now();
+        if (left <= 0) return if (panicked) error.Stopped else error.TimedOut;
+        if ((std.posix.poll(&fds, @intCast(left)) catch return error.Stopped) == 0) continue;
         // A negative descriptor is one that poll skips.
         if (fds[1].revents != 0 and !r.readOutput(arena)) fds[1].fd = -1;
         if (fds[0].revents == 0) continue;
@@ -176,9 +179,12 @@ test "a crash keeps what the story wrote to standard error, however much" {
     const arena = state.allocator();
     var r: Renderer = .{ .io = testing.io, .argv = &.{fixture} };
     defer r.deinit();
+    // Less than the trace needs.
+    r.timeout_ms = 500;
     const crash = try r.ask(arena, .{ .render = .{ .id = "misbehaving--panics" } });
     try testing.expectEqual(error.Stopped, crash.problem.cause);
     try testing.expect(std.mem.indexOf(u8, crash.problem.output, "the story panicked") != null);
+    r.timeout_ms = 5_000;
     try testing.expectEqualStrings("<p>loud</p>", (try render(&r, arena, "misbehaving--loud")).rendered.html);
     try testing.expectEqual(max_output, r.output.items.len);
 }

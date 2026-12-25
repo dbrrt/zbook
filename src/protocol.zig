@@ -5,7 +5,7 @@
 //! `hello`. See docs/protocol.md.
 const std = @import("std");
 
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 pub const max_frame = 16 * 1024 * 1024;
 
 pub const Request = union(enum) {
@@ -16,14 +16,7 @@ pub const Request = union(enum) {
 
 pub const Response = union(enum) {
     hello: struct { version: u32 },
-    index: struct {
-        stories: []const StoryInfo,
-        globals: []const Global = &.{},
-        /// Markup for the head of every preview.
-        head: []const u8 = "",
-        /// A directory, relative to where the renderer runs, to serve under /assets/.
-        assets: ?[]const u8 = null,
-    },
+    index: Index,
     rendered: struct {
         html: []const u8,
         /// Settings the story did not use.
@@ -31,6 +24,27 @@ pub const Response = union(enum) {
     },
     failure: Failure,
 };
+
+pub const Index = struct {
+    stories: []const StoryInfo,
+    globals: []const Global = &.{},
+    /// Markup for the head of every preview.
+    head: []const u8 = "",
+    /// A directory, relative to where the renderer runs, to serve under /assets/.
+    assets: ?[]const u8 = null,
+    brand: Brand = .{},
+    /// Files that descriptions and source code are read from.
+    sources: []const File = &.{},
+};
+
+/// What the sidebar shows at the top.
+pub const Brand = struct {
+    name: []const u8 = "zbook",
+    /// The path of an image in the assets.
+    logo: ?[]const u8 = null,
+};
+
+pub const File = struct { path: []const u8, text: []const u8 };
 
 pub const StoryInfo = struct {
     id: []const u8,
@@ -40,7 +54,20 @@ pub const StoryInfo = struct {
     args: []const Arg = &.{},
     /// How to present it: `size`, such as "390x844", and `background`: "light", "dark", or "checkered".
     canvas: []const Setting = &.{},
+    /// Browser events to log.
+    actions: []const []const u8 = &.{ "click", "input", "submit" },
+    /// What the component is for, and what this story shows.
+    about: []const u8 = "",
+    description: []const u8 = "",
+    /// Where the story is written. A renderer that leaves this out can give `origin`.
+    source: ?Source = null,
+    origin: ?Origin = null,
 };
+
+pub const Source = struct { path: []const u8, line: u32, code: []const u8 };
+
+/// Lets zbook find a Zig story in `sources`, by the names Zig gives to files and types.
+pub const Origin = struct { file: []const u8, declaration: []const u8, args: []const u8 };
 
 /// One argument of a story, with the value the story gives it.
 pub const Arg = struct {
@@ -53,6 +80,7 @@ pub const Arg = struct {
     options: []const []const u8 = &.{},
     /// For `unsupported`: what it is instead.
     note: []const u8 = "",
+    description: []const u8 = "",
 
     pub const Type = enum { boolean, integer, number, text, choice, unsupported };
 };

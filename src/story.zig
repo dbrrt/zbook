@@ -13,6 +13,8 @@ pub const Meta = struct {
     canvas: Canvas = .{},
     /// For finding stories: the search "tag:stable" lists those with the tag "stable".
     tags: []const []const u8 = &.{},
+    /// Browser events to log, such as "click" or "keydown".
+    actions: []const []const u8 = &.{ "click", "input", "submit" },
 };
 
 /// How zbook first shows a story. The toolbar can change it. A story's own settings replace its file's.
@@ -65,6 +67,8 @@ pub fn Story(comptime Args: type) type {
         canvas: Canvas = .{},
         /// Added to the file's.
         tags: []const []const u8 = &.{},
+        /// Replaces the file's.
+        actions: ?[]const []const u8 = null,
     };
 }
 
@@ -74,6 +78,8 @@ pub const Entry = struct {
     title: []const u8,
     name: []const u8,
     tags: []const []const u8,
+    actions: []const []const u8,
+    origin: protocol.Origin,
     canvas: []const protocol.Setting,
     args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
     render: *const fn (*Html, Changes) anyerror!void,
@@ -131,6 +137,8 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .title = meta.title,
             .name = value.name orelse words(decl.name),
             .tags = checkedTags(meta.tags ++ value.tags),
+            .actions = value.actions orelse meta.actions,
+            .origin = .{ .file = @typeName(File), .declaration = decl.name, .args = @typeName(@TypeOf(value.args)) },
             .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {
                 fn describe(arena: std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg {

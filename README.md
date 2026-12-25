@@ -115,6 +115,15 @@ Search finds stories by any part of their title and name, and by the first lette
 Forms/Button/Primary. `tag:stable` lists the stories with that tag, which `zbook.Meta` and each story can set
 with `.tags = &.{"stable"}`. Press `?` for the keyboard shortcuts.
 
+### Panels
+
+Below the preview are the story's arguments, a log of its events, its source, and its HTML. The log shows
+clicks, input, and submitted forms; choose other events with `.actions = &.{"keydown"}` on `zbook.Meta` or a
+story. Passwords are never logged. The doc comment on an argument shows when you point at its name.
+
+The sidebar shows `pub const brand: zbook.Brand = .{ .name = "Acme", .logo = "logo.svg" };` from the project
+file, where the logo is one of the assets.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as
