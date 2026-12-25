@@ -1,6 +1,8 @@
 const std = @import("std");
 const zbook = @import("zbook");
 const Workshop = @import("host/Workshop.zig");
+const checking = @import("host/check.zig");
+const Renderer = @import("host/Renderer.zig");
 const exporting = @import("host/export.zig");
 const project = @import("host/project.zig");
 const server = @import("host/server.zig");
@@ -16,6 +18,10 @@ const usage =
     \\  build              Write the stories as a website for any static host
     \\      --out <path>     Default: zbook-site
     \\      --no-wasm        Leave out controls and search, which need WebAssembly
+    \\  test [part of id]  Compare the HTML of the stories with stored copies
+    \\      --update         Store what has changed
+    \\      --snapshots <path>
+    \\                       Where the copies are. Default: snapshots
     \\  help               Show this text
     \\
 ;
@@ -26,6 +32,7 @@ pub fn main(init: std.process.Init) !void {
     const rest = args[@min(2, args.len)..];
     if (std.mem.eql(u8, command, "dev")) return dev(init, rest);
     if (std.mem.eql(u8, command, "build")) return build(init, rest);
+    if (std.mem.eql(u8, command, "test")) return check(init, rest);
     if (std.mem.eql(u8, command, "init")) return start(init, rest);
     if (std.mem.eql(u8, command, "help") or std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h"))
         return std.Io.File.stdout().writeStreamingAll(init.io, usage);
@@ -106,6 +113,48 @@ fn build(init: std.process.Init, args: []const [:0]const u8) !void {
         else => return e,
     };
     std.debug.print("Wrote {d} {s} to {s}.\n", .{ count, if (count == 1) "story" else "stories", options.out });
+}
+
+/// Exits with 1 when a story fails, and with 2 when the stories could not be tested.
+fn check(init: std.process.Init, args: []const [:0]const u8) !void {
+    const arena = init.arena.allocator();
+    var options: checking.Options = .{};
+    var only: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--update")) {
+            options.update = true;
+        } else if (std.mem.eql(u8, args[i], "--snapshots")) {
+            i += 1;
+            options.snapshots = if (i < args.len) args[i] else unable("--snapshots needs a path.", .{});
+        } else if (std.mem.startsWith(u8, args[i], "-") or args[i].len == 0) {
+            unable("zbook test does not know \"{s}\".", .{args[i]});
+        } else try only.append(arena, args[i]);
+    }
+    options.only = only.items;
+    std.debug.print("Building the stories...\n", .{});
+    const built = project.build(init.gpa, init.io, "zbook-stories") catch |e| unable("The stories did not build. {t}", .{e});
+    if (built == .failed) unable("{s}\nThe stories did not build.", .{built.failed});
+
+    var renderer: Renderer = .{ .io = init.io, .argv = &.{project.stories_program}, .echo = false };
+    const report = checking.run(arena, init.io, &renderer, options) catch |e| unable("The stories could not be tested: {t}", .{e});
+    renderer.deinit();
+    const results = switch (report) {
+        .results => |results| results,
+        .problem => |problem| unable("{s}", .{problem}),
+    };
+    var counts = [_]usize{0} ** 3;
+    for (results) |r| {
+        counts[@intFromEnum(r.state)] += 1;
+        if (r.state != .passed) std.debug.print("\n{s} {s}\n{s}\n", .{ if (r.state == .failed) "FAILED " else "UPDATED", r.story, std.mem.trimEnd(u8, r.message, "\n") });
+    }
+    std.debug.print("\n{d} passed, {d} updated, {d} failed.\n", .{ counts[0], counts[1], counts[2] });
+    if (counts[2] > 0) std.process.exit(1);
+}
+
+fn unable(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print(fmt ++ "\n", args);
+    std.process.exit(2);
 }
 
 fn buildStep(init: std.process.Init, step: []const u8, failure: []const u8) void {

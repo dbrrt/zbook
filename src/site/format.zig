@@ -49,6 +49,45 @@ pub fn html(arena: std.mem.Allocator, source: []const u8) error{OutOfMemory}![]c
     return out.items;
 }
 
+/// Breaks lines too, but so that no two sources look the same: only between two tags that touch, or after
+/// a line break of the source, which shows as "&#10;".
+pub fn exact(arena: std.mem.Allocator, source: []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var depth: usize = 0;
+    var at: usize = 0;
+    var last: enum { nothing, opening, tag, text } = .nothing;
+    while (at < source.len) {
+        if (source[at] != '<') {
+            const end = std.mem.indexOfScalarPos(u8, source, at, '<') orelse source.len;
+            for (source[at..end]) |c| {
+                if (c == '\n') try out.appendSlice(arena, "&#10;\n") else try out.append(arena, c);
+            }
+            at = end;
+            last = .text;
+            continue;
+        }
+        const end = tagEnd(source, at);
+        const tag = source[at..end];
+        at = end;
+        const closes = std.mem.startsWith(u8, tag, "</");
+        if (closes) depth -|= 1;
+        if (last == .tag or (last == .opening and !closes)) try line(arena, &out, depth);
+        try out.appendSlice(arena, tag);
+        last = .tag;
+        const name = tagName(tag);
+        if (closes or name.len == 0 or contains(&void_elements, name) or std.mem.endsWith(u8, tag, "/>")) continue;
+        if (contains(&verbatim, name)) {
+            const close = closing(source, at, name);
+            try out.appendSlice(arena, source[at..close]);
+            at = close;
+            continue;
+        }
+        depth += 1;
+        last = .opening;
+    }
+    return out.items;
+}
+
 fn line(arena: std.mem.Allocator, out: *std.ArrayList(u8), depth: usize) !void {
     if (out.items.len > 0) try out.append(arena, '\n');
     try out.appendNTimes(arena, ' ', depth * 2);
@@ -100,4 +139,19 @@ test html {
         .{ "<script>if (a<b) x()", "<script>if (a<b) x()" },
     };
     for (cases) |case| try std.testing.expectEqualStrings(case[1], try html(state.allocator(), case[0]));
+}
+
+test exact {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const cases = [_][2][]const u8{
+        .{ "", "" },
+        .{ "<button>Save</button>", "<button>Save</button>" },
+        .{ "<ul><li></li><li>a <b>c</b></li></ul>", "<ul>\n  <li></li>\n  <li>a <b>c</b>\n  </li>\n</ul>" },
+        .{ "<ul>\n  <li></li></ul>", "<ul>&#10;\n  <li></li>\n</ul>" },
+        .{ "<ul> <li></li></ul>", "<ul> <li></li>\n</ul>" },
+        .{ "<div><pre>a\n<i>b</i></pre></div>", "<div>\n  <pre>a\n<i>b</i></pre>\n</div>" },
+        .{ "</p><a href='", "</p>\n<a href='" },
+    };
+    for (cases) |case| try std.testing.expectEqualStrings(case[1], try exact(state.allocator(), case[0]));
 }

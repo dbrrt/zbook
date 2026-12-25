@@ -175,6 +175,13 @@ pub fn build(b: *std.Build) void {
     const static_site = out.addOutputDirectoryArg("site");
     out.has_side_effects = true;
     examples.dependOn(&out.step);
+    const compared = b.addRunArtifact(host);
+    compared.setCwd(b.path("examples"));
+    compared.addArg("test");
+    compared.has_side_effects = true;
+    // Both build the examples.
+    compared.step.dependOn(&out.step);
+    examples.dependOn(&compared.step);
     if (b.findProgram(&.{"node"}, &.{})) |node| {
         const compare = b.addSystemCommand(&.{node});
         compare.addFileArg(b.path("tests/wasm.mjs"));

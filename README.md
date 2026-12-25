@@ -4,7 +4,7 @@ A workshop for building components on their own, like Storybook, with a server w
 renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
 
 **Status:** early. You can browse and preview stories written in Zig, and the browser follows as you save.
-There are no tests yet. JavaScript frameworks are planned.
+JavaScript frameworks are planned.
 It has been tried on Linux only so far.
 
 ## Try it
@@ -152,6 +152,14 @@ This needs HTTPS or localhost, and stories that compile for `wasm32-freestanding
 `--no-wasm`, which leaves controls and search out.
 
 zbook replaces the whole output directory, but only one that it wrote or that is empty.
+
+### Test
+
+`zbook test` compares the HTML of every story with a stored copy in `snapshots`, and shows the lines that differ.
+`zbook test --update` stores the first copies, and later what you meant to change. Commit the copies. To test some
+stories only, give a part of their ids: `zbook test forms-button`.
+
+The exit code is 1 when a story fails and 2 when nothing could be tested, as when the stories do not build.
 
 ### Safety
 
