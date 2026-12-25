@@ -2,7 +2,7 @@
 //! and declarations they come from, and a renderer passes those names along.
 const std = @import("std");
 const protocol = @import("zbook").protocol;
-const manager = @import("site").manager;
+const site = @import("site");
 const Ast = std.zig.Ast;
 const Node = Ast.Node.Index;
 
@@ -12,7 +12,7 @@ pub fn describe(arena: std.mem.Allocator, index: protocol.Index) error{OutOfMemo
     var result = index;
     result.sources = &.{};
     const stories = try arena.dupe(protocol.StoryInfo, index.stories);
-    std.mem.sort(protocol.StoryInfo, stories, {}, manager.lessThan);
+    std.mem.sort(protocol.StoryInfo, stories, {}, site.manager.lessThan);
     var files: Files = .{ .arena = arena, .sources = index.sources };
     for (stories) |*s| if (s.origin) |origin| {
         s.origin = null;
@@ -25,12 +25,32 @@ pub fn describe(arena: std.mem.Allocator, index: protocol.Index) error{OutOfMemo
         if (s.about.len == 0) s.about = try file.header(arena);
         const args = try arena.dupe(protocol.Arg, s.args);
         for (args) |*arg| if (try files.field(origin.args, arg.name)) |found| {
-            arg.description = try found.file.comment(arena, found.token);
+            const f = found.field;
+            const tree = found.file.tree;
+            arg.description = try found.file.comment(arena, f.firstToken());
+            arg.written = .{
+                .type = if (f.ast.type_expr.unwrap()) |node| tree.getNodeSource(node) else "",
+                .default = if (f.ast.value_expr.unwrap()) |node| tree.getNodeSource(node) else "",
+            };
         };
         s.args = args;
     };
     result.stories = stories;
     return result;
+}
+
+/// Names the first page that shows or links to a story that does not exist. Null when all is well.
+pub fn missingStory(arena: std.mem.Allocator, index: protocol.Index) error{OutOfMemory}!?[]const u8 {
+    for (index.pages) |page| {
+        var references: site.markdown.References = .{ .text = page.text };
+        while (references.next()) |reference| {
+            const id = reference[0 .. std.mem.indexOfScalar(u8, reference, '?') orelse reference.len];
+            if (site.find(index.stories, id) != null) continue;
+            const line = std.mem.count(u8, page.text[0 .. @intFromPtr(reference.ptr) - @intFromPtr(page.text.ptr)], "\n") + 1;
+            return try std.fmt.allocPrint(arena, "{s}:{d}: error: there is no story with the id \"{s}\"", .{ page.path, line, id });
+        }
+    }
+    return null;
 }
 
 const Files = struct {
@@ -53,7 +73,7 @@ const Files = struct {
         return entry.value_ptr.*;
     }
 
-    const Field = struct { file: File, token: Ast.TokenIndex };
+    const Field = struct { file: File, field: Ast.full.ContainerField };
 
     /// The field `path`, such as "author.name", of the struct that Zig names `type_name`.
     fn field(files: *Files, type_name: []const u8, path: []const u8) !?Field {
@@ -72,7 +92,7 @@ const Files = struct {
         for (members.slice(file.tree)) |member| {
             const f = file.tree.fullContainerField(member) orelse continue;
             if (!sameName(file.tree.tokenSlice(f.ast.main_token), name)) continue;
-            const rest = if (dot) |d| path[d + 1 ..] else return .{ .file = file, .token = f.firstToken() };
+            const rest = if (dot) |d| path[d + 1 ..] else return .{ .file = file, .field = f };
             const type_node = f.ast.type_expr.unwrap() orelse return null;
             if (Members.of(file.tree, type_node)) |inner| return fieldIn(file, inner, rest);
             if (file.tree.nodeTag(type_node) != .identifier) return null;
@@ -236,5 +256,18 @@ test describe {
     try testing.expectEqualStrings("Buttons do things.", off.about);
     for ([_][]const u8{ "Whether it works.", "In full.", "Five digits.", "" }, off.args) |expected, arg|
         try testing.expectEqualStrings(expected, arg.description);
+    try testing.expectEqualStrings("[]const u8", off.args[1].written.?.type);
+    try testing.expectEqualStrings("true", off.args[0].written.?.default);
     try testing.expectEqualStrings("pub const @\"2nd\": Story = .{ .args = .{} };", index.stories[2].source.?.code);
+}
+
+test missingStory {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const stories = [_]protocol.StoryInfo{.{ .id = "a--b", .title = "A", .name = "B" }};
+    try testing.expectEqual(null, try missingStory(state.allocator(), .{ .stories = &stories, .pages = &.{.{ .path = "x.md", .text = "{{story a--b?arg.x=1}}" }} }));
+    try testing.expectEqualStrings("x.md:3: error: there is no story with the id \"a--c\"", (try missingStory(state.allocator(), .{
+        .stories = &stories,
+        .pages = &.{.{ .path = "x.md", .text = "[ok](story:a--b)\n\n{{story a--c}}" }},
+    })).?);
 }

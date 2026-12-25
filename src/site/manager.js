@@ -204,4 +204,16 @@
       if (by) resize(size() + by);
     });
   }
+
+  // Frames in a text are as high as the story in them.
+  const fit = (frame) => {
+    const { documentElement: root } = frame.contentDocument;
+    const measure = () => (frame.style.height = Math.min(2000, root.offsetHeight + 2) + "px");
+    new ResizeObserver(measure).observe(root);
+    measure();
+  };
+  for (const frame of document.querySelectorAll(".embedded")) {
+    frame.addEventListener("load", () => fit(frame));
+    if (frame.contentDocument?.readyState === "complete" && frame.contentWindow.location.href !== "about:blank") fit(frame);
+  }
 }

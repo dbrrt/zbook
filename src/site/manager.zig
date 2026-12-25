@@ -3,6 +3,7 @@ const std = @import("std");
 const zbook = @import("zbook");
 const Html = zbook.Html;
 const canvas = @import("canvas.zig");
+const markdown = @import("markdown.zig");
 const search = @import("search.zig");
 const View = @import("view.zig").View;
 const protocol = zbook.protocol;
@@ -20,13 +21,17 @@ pub const Page = struct {
     /// Only what differs from the story and the defaults.
     view: View = .{},
     content: Content = .missing,
-    /// The id of the story to mark in the sidebar.
+    /// What to mark in the sidebar: the id of a story, "docs/<component>", or "page/<name>".
     at: ?[]const u8 = null,
     /// What to search for. The sidebar lists what matches.
     query: []const u8 = "",
 
     pub const Content = union(enum) {
         story: StoryInfo,
+        /// Everything about a component, given by its first story.
+        docs: StoryInfo,
+        /// A Markdown file.
+        page: protocol.File,
         /// Only the sidebar has something to show.
         search,
         /// The link names no story.
@@ -47,6 +52,22 @@ pub const Page = struct {
         return page.link("story", s.id, try page.view.shared(page.arena, page.book.globals));
     }
 };
+
+/// The part of a story's id that all stories of its component share.
+pub fn componentOf(s: StoryInfo) []const u8 {
+    return s.id[0 .. std.mem.indexOf(u8, s.id, "--") orelse s.id.len];
+}
+
+/// "src/guides/Getting started.md" becomes "guides-getting-started": the directory of the stories is the
+/// same for all pages.
+pub fn pageName(arena: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
+    const inside = if (std.mem.indexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
+    return markdown.slug(arena, std.mem.cutSuffix(u8, inside, ".md") orelse inside);
+}
+
+fn pageTitle(file: protocol.File) []const u8 {
+    return markdown.heading1(file.text) orelse std.fs.path.stem(file.path);
+}
 
 /// Writes the start of a page up to where its head can go on.
 pub fn begin(h: *Html, links: Links, title: []const u8, style: ?[]const u8) Html.Error!void {
@@ -86,9 +107,13 @@ pub fn liveScript(h: *Html, links: Links, revision: []const u8) Html.Error!void 
 }
 
 pub fn write(out: *std.Io.Writer, page: Page) Error!void {
-    const selected = if (page.content == .story) page.content.story else null;
     var h: Html = .init(out);
-    const title = if (selected) |x| try std.fmt.allocPrint(page.arena, "{s} / {s} - {s}", .{ x.title, x.name, page.book.brand.name }) else page.book.brand.name;
+    const title = switch (page.content) {
+        .story => |x| try std.fmt.allocPrint(page.arena, "{s} / {s} - {s}", .{ x.title, x.name, page.book.brand.name }),
+        .docs => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ x.title, page.book.brand.name }),
+        .page => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ pageTitle(x), page.book.brand.name }),
+        else => page.book.brand.name,
+    };
     try begin(&h, page.links, title, "manager.css");
     try liveScript(&h, page.links, page.revision);
     try script(&h, page.links, "manager.js");
@@ -171,6 +196,12 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.close("div");
             try panels(&h, page, s);
         },
+        .docs => |s| try docs(&h, page, s),
+        .page => |file| {
+            try h.open("article", .{});
+            try prose(&h, page, file.text);
+            try h.close("article");
+        },
         .search => {
             try h.open("p", .{ .class = "empty" });
             try h.print("{d} {s}", .{ found.len, if (found.len == 1) "story matches" else "stories match" });
@@ -205,6 +236,103 @@ fn choice(h: *Html, page: Page, comptime kind: []const u8, g: protocol.Global, c
     for (g.options) |option| try h.element("option", .{ .selected = std.mem.eql(u8, option, chosen) }, option);
     try h.close("select");
     try h.close("label");
+}
+
+/// Writes Markdown, with stories in frames.
+fn prose(h: *Html, page: Page, source: []const u8) Error!void {
+    return markdown.write(page.arena, h, source, .{ .context = &page, .embed = embed, .address = address });
+}
+
+fn embed(context: *const anyopaque, h: *Html, reference: []const u8) Html.Error!void {
+    const page: *const Page = @ptrCast(@alignCast(context));
+    return frame(h, page.*, reference) catch error.WriteFailed;
+}
+
+/// A story in a page of text. `reference` is its id, and a query to change it.
+fn frame(h: *Html, page: Page, reference: []const u8) Error!void {
+    const question = std.mem.indexOfScalar(u8, reference, '?') orelse reference.len;
+    const id = reference[0..question];
+    var view = try View.parse(page.arena, std.mem.trimStart(u8, reference[question..], "?"));
+    // The choices in the address of the page apply to every story on it.
+    if (view.globals.len == 0) view.globals = page.view.globals;
+    const s = @import("site.zig").find(page.book.stories, id);
+    const size = canvas.size(if (s) |x| canvas.default(canvas.tools[0], x.canvas) else "full");
+    try h.open("iframe", .{
+        .class = "embedded",
+        .title = if (s) |x| try std.fmt.allocPrint(page.arena, "{s} / {s}", .{ x.title, x.name }) else id,
+        .src = try page.link("preview", id, view),
+        .loading = "lazy",
+        .width = if (size) |x| x.width else null,
+    });
+    try h.close("iframe");
+}
+
+fn address(context: *const anyopaque, target: []const u8) Html.Error![]const u8 {
+    const page: *const Page = @ptrCast(@alignCast(context));
+    const shared = page.view.shared(page.arena, page.book.globals) catch return error.WriteFailed;
+    inline for (.{ "story", "docs", "page" }) |kind| if (std.mem.cutPrefix(u8, target, kind ++ ":")) |rest| {
+        const question = std.mem.indexOfScalar(u8, rest, '?') orelse rest.len;
+        var view = View.parse(page.arena, std.mem.trimStart(u8, rest[question..], "?")) catch return error.WriteFailed;
+        if (view.globals.len == 0) view.globals = shared.globals;
+        return page.link(kind, rest[0..question], view) catch error.WriteFailed;
+    };
+    if (std.mem.cutPrefix(u8, target, "/assets/")) |rest| return std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, rest }) catch error.WriteFailed;
+    return target;
+}
+
+fn docs(h: *Html, page: Page, first: StoryInfo) Error!void {
+    try h.open("article", .{});
+    try h.element("h1", .{}, first.title);
+    try prose(h, page, first.about);
+    if (first.args.len > 0) {
+        try h.element("h2", .{ .id = "arguments" }, "Arguments");
+        try h.open("table", .{});
+        try h.open("thead", .{});
+        try h.open("tr", .{});
+        for ([_][]const u8{ "Name", "Type", "Default", "Description" }) |name| try h.element("th", .{ .scope = "col" }, name);
+        try h.close("tr");
+        try h.close("thead");
+        try h.open("tbody", .{});
+        for (first.args) |arg| {
+            try h.open("tr", .{});
+            try h.open("th", .{ .scope = "row" });
+            try h.element("code", .{}, arg.name);
+            try h.close("th");
+            try h.open("td", .{});
+            try h.element("code", .{}, if (arg.written) |w| w.type else if (arg.note.len > 0) arg.note else @tagName(arg.type));
+            if (arg.options.len > 0) {
+                try h.open("small", .{});
+                for (arg.options, 0..) |option, i| try h.print("{s}{s}", .{ if (i == 0) "" else ", ", option });
+                try h.close("small");
+            }
+            try h.close("td");
+            try h.open("td", .{});
+            // Without the source, the first story's value is not a default and would mislead.
+            const default = if (arg.written) |w| w.default else "";
+            if (default.len > 0) try h.element("code", .{}, default) else try h.text(if (arg.written != null) "Required" else "");
+            try h.close("td");
+            try h.open("td", .{});
+            try prose(h, page, arg.description);
+            try h.close("td");
+            try h.close("tr");
+        }
+        try h.close("tbody");
+        try h.close("table");
+    }
+    for (page.book.stories) |s| if (std.mem.eql(u8, componentOf(s), componentOf(first))) {
+        try h.open("h2", .{ .id = s.id });
+        try h.element("a", .{ .href = try page.story(s) }, s.name);
+        try h.close("h2");
+        try prose(h, page, s.description);
+        try frame(h, page, s.id);
+        if (s.source) |source| {
+            try h.open("details", .{});
+            try h.element("summary", .{}, "Source");
+            try h.element("pre", .{ .tabindex = 0 }, source.code);
+            try h.close("details");
+        }
+    };
+    try h.close("article");
 }
 
 const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "source", "Source" }, .{ "html", "HTML" } };
@@ -356,7 +484,10 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
         }
         try h.close("p");
     }
-    if (std.mem.trim(u8, page.query, " ").len == 0) return tree(h, page);
+    if (std.mem.trim(u8, page.query, " ").len == 0) {
+        try pages(h, page);
+        return tree(h, page);
+    }
     if (found.len == 0) return h.element("p", .{ .class = "none-found" }, "No story matches.");
     try h.open("ul", .{ .class = "found" });
     for (found) |s| {
@@ -365,6 +496,21 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
         try h.element("small", .{}, s.title);
         try h.text(" ");
         try h.text(s.name);
+        try h.close("a");
+        try h.close("li");
+    }
+    try h.close("ul");
+}
+
+fn pages(h: *Html, page: Page) Error!void {
+    if (page.book.pages.len == 0) return;
+    try h.open("ul", .{ .class = "pages" });
+    for (page.book.pages) |file| {
+        const name = try pageName(page.arena, file.path);
+        const current = if (page.at) |at| std.mem.eql(u8, std.mem.cutPrefix(u8, at, "page/") orelse "", name) else false;
+        try h.open("li", .{});
+        try h.open("a", .{ .href = try page.link("page", name, try page.view.shared(page.arena, page.book.globals)), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
+        try h.text(pageTitle(file));
         try h.close("a");
         try h.close("li");
     }
@@ -404,6 +550,15 @@ fn tree(h: *Html, page: Page) Error!void {
                 try h.open("ul", .{});
             }
             title = s.title;
+            const component = componentOf(s);
+            const current = if (page.at) |at| std.mem.eql(u8, std.mem.cutPrefix(u8, at, "docs/") orelse "", component) else false;
+            try h.open("li", .{});
+            try h.element("a", .{
+                .class = "docs",
+                .href = try page.link("docs", component, try page.view.shared(page.arena, page.book.globals)),
+                .@"aria-current" = if (current) @as(?[]const u8, "page") else null,
+            }, "Docs");
+            try h.close("li");
         }
         try h.open("li", .{});
         try h.open("a", .{ .href = try page.story(s), .@"aria-current" = isAt(page, s) });
@@ -470,11 +625,11 @@ test "groups nest, and only the selected story is current" {
     const html = try render(state.allocator(), &stories, stories[2]);
     const start = std.mem.indexOf(u8, html, "<ul>").?;
     try testing.expectEqualStrings("<ul>" ++
-        "<li><details open><summary>Card</summary><ul><li><a href=\"/story/card--a\">A</a></li></ul></details></li>" ++
-        "<li><details open><summary>Forms</summary><ul><li><a href=\"/story/forms--x\">X</a></li>" ++
-        "<li><details open><summary>Button</summary><ul><li><a href=\"/story/forms-button--b\" aria-current=\"page\">B</a></li>" ++
+        "<li><details open><summary>Card</summary><ul><li><a class=\"docs\" href=\"/docs/card\">Docs</a></li><li><a href=\"/story/card--a\">A</a></li></ul></details></li>" ++
+        "<li><details open><summary>Forms</summary><ul><li><a class=\"docs\" href=\"/docs/forms\">Docs</a></li><li><a href=\"/story/forms--x\">X</a></li>" ++
+        "<li><details open><summary>Button</summary><ul><li><a class=\"docs\" href=\"/docs/forms-button\">Docs</a></li><li><a href=\"/story/forms-button--b\" aria-current=\"page\">B</a></li>" ++
         "<li><a href=\"/story/forms-button--c\">&lt;C&gt;</a></li></ul></details></li>" ++
-        "<li><details open><summary>Button Extra</summary><ul><li><a href=\"/story/forms-button-extra--e\">E</a></li></ul></details></li>" ++
+        "<li><details open><summary>Button Extra</summary><ul><li><a class=\"docs\" href=\"/docs/forms-button-extra\">Docs</a></li><li><a href=\"/story/forms-button-extra--e\">E</a></li></ul></details></li>" ++
         "</ul></details></li></ul>", html[start..std.mem.indexOf(u8, html, "</div>").?]);
     try testing.expect(std.mem.indexOf(u8, html, "<iframe id=\"preview\" title=\"Preview\" src=\"/preview/forms-button--b\">") != null);
 }

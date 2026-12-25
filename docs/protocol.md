@@ -78,6 +78,11 @@ A story can have `about`, a text about its component, `description`, a text abou
 The renderer for Zig stories gives `origin` for each story and `sources` for the index instead, and zbook
 reads the texts out of the sources. Other renderers should not use these two.
 
+An argument can also have `written`, its type and default as its source has them:
+`{"type":"?u8","default":"null"}`.
+
+The index can have `pages`, Markdown files as `{"path":"src/index.md","text":"# Welcome"}`.
+
 ## Head, assets, and brand
 
 The index can have `head`, markup for the head of every preview, and `assets`, a directory relative to where

@@ -5,6 +5,7 @@ const zbook = @import("zbook");
 const protocol = zbook.protocol;
 pub const canvas = @import("canvas.zig");
 pub const manager = @import("manager.zig");
+pub const markdown = @import("markdown.zig");
 pub const view = @import("view.zig");
 const format = @import("format.zig");
 const View = view.View;
@@ -82,6 +83,7 @@ pub fn respond(arena: std.mem.Allocator, now: Now, path: []const u8, query: []co
         .view = try asked.shared(arena, book.globals),
     };
     if (std.mem.eql(u8, path, "/")) {
+        for (book.pages) |p| if (std.mem.eql(u8, try manager.pageName(arena, p.path), "index")) return .{ .status = 302, .location = try page.link("page", "index", page.view) };
         if (book.stories.len > 0) return .{ .status = 302, .location = try page.link("story", book.stories[0].id, page.view) };
         page.content = if (now.problem) |p| .{ .problem = p } else .empty;
         return managerPage(arena, 200, page);
@@ -103,6 +105,23 @@ pub fn respond(arena: std.mem.Allocator, now: Now, path: []const u8, query: []co
             if (!std.mem.eql(u8, query, final) and final.len <= max_location)
                 return .{ .status = 302, .location = try page.link("story", s.id, page.view) };
         } else if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
+        return managerPage(arena, if (page.content == .missing) 404 else 200, page);
+    }
+    if (std.mem.cutPrefix(u8, path, "/docs/")) |component| {
+        page.at = path[1..];
+        for (book.stories) |s| if (std.mem.eql(u8, manager.componentOf(s), component)) {
+            page.content = .{ .docs = s };
+            break;
+        };
+        if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
+        return managerPage(arena, if (page.content == .missing) 404 else 200, page);
+    }
+    if (std.mem.cutPrefix(u8, path, "/page/")) |name| {
+        page.at = path[1..];
+        for (book.pages) |p| if (std.mem.eql(u8, try manager.pageName(arena, p.path), name)) {
+            page.content = .{ .page = p };
+        };
+        if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
         return managerPage(arena, if (page.content == .missing) 404 else 200, page);
     }
     if (std.mem.cutPrefix(u8, path, "/preview/")) |id| return preview(arena, now, asked, id);
@@ -269,6 +288,7 @@ test {
     _ = canvas;
     _ = format;
     _ = manager;
+    _ = markdown;
     _ = view;
     _ = @import("search.zig");
 }

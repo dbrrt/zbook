@@ -81,6 +81,7 @@ pub fn load(w: *Workshop, program: []const u8) !void {
         .problem => |p| return w.fail(try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output })),
     };
     new.index = try docs.describe(arena, listed);
+    if (try docs.missingStory(arena, new.index)) |message| return w.fail(message);
 
     unused = false;
     w.mutex.lockUncancelable(w.io);

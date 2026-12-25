@@ -33,6 +33,8 @@ pub const Index = struct {
     /// A directory, relative to where the renderer runs, to serve under /assets/.
     assets: ?[]const u8 = null,
     brand: Brand = .{},
+    /// Markdown files, which become pages of their own.
+    pages: []const File = &.{},
     /// Files that descriptions and source code are read from.
     sources: []const File = &.{},
 };
@@ -81,6 +83,8 @@ pub const Arg = struct {
     /// For `unsupported`: what it is instead.
     note: []const u8 = "",
     description: []const u8 = "",
+    /// Its type and default as the component's source has them.
+    written: ?struct { type: []const u8, default: []const u8 = "" } = null,
 
     pub const Type = enum { boolean, integer, number, text, choice, unsupported };
 };

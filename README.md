@@ -4,7 +4,7 @@ A workshop for building components on their own, like Storybook, with a server w
 renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
 
 **Status:** early. You can browse and preview stories written in Zig, and the browser follows as you save.
-There are no docs or tests yet. JavaScript frameworks are planned.
+There are no tests yet. JavaScript frameworks are planned.
 It has been tried on Linux only so far.
 
 ## Try it
@@ -123,6 +123,24 @@ story. Passwords are never logged. The doc comment on an argument shows when you
 
 The sidebar shows `pub const brand: zbook.Brand = .{ .name = "Acme", .logo = "logo.svg" };` from the project
 file, where the logo is one of the assets.
+
+### Documentation
+
+Each component has a Docs page with its description, its arguments with their types and defaults, and all of
+its stories. The texts are the doc comments: on `meta`, on each story, and on the fields of `Args`.
+
+A Markdown file in the stories' directory becomes a page. It can show a story on a line of its own, or link to
+one. `index.md` is what zbook opens first.
+
+```md
+# Buttons
+
+{{story forms-button--primary?arg.label=Buy}}
+
+See [the disabled one](story:forms-button--disabled) or [everything](docs:forms-button).
+```
+
+A page that names a story that does not exist fails the build.
 
 ### Safety
 

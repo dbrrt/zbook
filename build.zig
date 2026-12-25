@@ -1,7 +1,8 @@
 const std = @import("std");
 
 pub const StoriesOptions = struct {
-    /// Searched, with everything below it, for files that end in ".stories.zig". Relative to build.zig.
+    /// Searched, with everything below it, for files that end in ".stories.zig", and for Markdown files,
+    /// which become pages. Relative to build.zig.
     /// Story files can import anything inside it.
     dir: []const u8,
     /// A file in `dir`, relative to it, that applies to every story. It can declare `globals`,
@@ -47,7 +48,7 @@ fn root(b: *std.Build, dir: []const u8, project: ?[]const u8) []const u8 {
     defer walker.deinit();
     var names: std.ArrayList([]const u8) = .empty;
     while (walker.next(io) catch |e| std.debug.panic(failed, .{ dir, e })) |entry| {
-        if (entry.kind == .file and std.mem.endsWith(u8, entry.basename, ".zig"))
+        if (entry.kind == .file and (std.mem.endsWith(u8, entry.basename, ".zig") or std.mem.endsWith(u8, entry.basename, ".md")))
             names.append(b.allocator, b.dupe(entry.path)) catch @panic("OOM");
     }
     // Directory order differs between machines.
@@ -75,10 +76,13 @@ fn writeRoot(b: *std.Build, out: *std.Io.Writer, dir: []const u8, project: ?[]co
         \\    .sources = &.{
         \\
     );
-    for (names) |name| {
-        const path = b.fmt("{f}/{f}", .{ std.zig.fmtString(dir), std.zig.fmtString(name) });
-        try out.print("        .{{ .path = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ path, path });
-    }
+    for (names) |name| if (std.mem.endsWith(u8, name, ".zig")) try embed(b, out, dir, name);
+    try out.writeAll(
+        \\    },
+        \\    .pages = &.{
+        \\
+    );
+    for (names) |name| if (std.mem.endsWith(u8, name, ".md")) try embed(b, out, dir, name);
     try out.writeAll(
         \\    },
         \\};
@@ -87,6 +91,11 @@ fn writeRoot(b: *std.Build, out: *std.Io.Writer, dir: []const u8, project: ?[]co
         \\}
         \\
     );
+}
+
+fn embed(b: *std.Build, out: *std.Io.Writer, dir: []const u8, name: []const u8) !void {
+    const path = b.fmt("{f}/{f}", .{ std.zig.fmtString(dir), std.zig.fmtString(name) });
+    try out.print("        .{{ .path = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ path, path });
 }
 
 fn importing(b: *std.Build, dir: []const u8, file: []const u8) []const u8 {

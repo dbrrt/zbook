@@ -12,6 +12,8 @@ pub const Book = struct {
     project: type = struct {},
     /// The text of the files that descriptions and source code are read from.
     sources: []const protocol.File = &.{},
+    /// Markdown files.
+    pages: []const protocol.File = &.{},
 };
 
 /// Answers the host until it closes standard input.
@@ -32,6 +34,7 @@ pub fn stories(comptime book: Book) Stories {
         .assets = if (@hasDecl(Project, "assets")) Project.assets else null,
         .brand = if (@hasDecl(Project, "brand")) Project.brand else .{},
         .sources = book.sources,
+        .pages = book.pages,
     };
 }
 
@@ -42,6 +45,7 @@ pub const Stories = struct {
     assets: ?[]const u8 = null,
     brand: protocol.Brand = .{},
     sources: []const protocol.File = &.{},
+    pages: []const protocol.File = &.{},
 };
 
 pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, book: Stories) !void {
@@ -98,6 +102,7 @@ pub fn respond(arena: std.mem.Allocator, book: Stories, request: protocol.Reques
                 .assets = book.assets,
                 .brand = book.brand,
                 .sources = book.sources,
+                .pages = book.pages,
             } };
         },
         .render => |render| {
