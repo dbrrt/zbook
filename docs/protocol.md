@@ -58,6 +58,11 @@ Any request can be answered with a failure, after which the renderer keeps runni
 | `unknown_story` | There is no story with this id |
 | `render_failed` | The story reported an error; the message is shown to the user |
 
+## Head and assets
+
+The index can have `head`, markup for the head of every preview, and `assets`, a directory relative to where
+the renderer runs. zbook serves the files in it under `/assets/`.
+
 ## Stopping
 
 A renderer exits when its standard input closes. zbook stops one that takes longer than 5 seconds to

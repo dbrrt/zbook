@@ -84,6 +84,21 @@ fn themed(h: *zbook.Html, scene: zbook.Scene) !void {
 `zbook.Meta` and each story take `.decorators` as well. The project's are outermost, then the file's, then
 the story's; in a list, the first is outermost.
 
+### Styles, fonts, and images
+
+The project file can also name a directory of files, served under `/assets/`, and write into the head of
+every preview:
+
+```zig
+pub const assets = "public"; // relative to build.zig
+
+pub fn head(h: *zbook.Html) !void {
+    try h.open("link", .{ .rel = "stylesheet", .href = "/assets/app.css" }); // public/app.css
+}
+```
+
+Hidden files, and links that lead out of the directory, are not served.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as

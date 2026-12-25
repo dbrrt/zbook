@@ -11,10 +11,20 @@ pub fn serve(init: std.process.Init, comptime Project: type, comptime files: any
     var in = std.Io.File.stdin().readerStreaming(init.io, &in_buffer);
     var out_buffer: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writerStreaming(init.io, &out_buffer);
-    try answer(init.gpa, &in.interface, &out.interface, .{ .entries = comptime story.index(Project, files), .globals = comptime story.globals(Project) });
+    try answer(init.gpa, &in.interface, &out.interface, .{
+        .entries = comptime story.index(Project, files),
+        .globals = comptime story.globals(Project),
+        .head = if (@hasDecl(Project, "head")) Project.head else null,
+        .assets = if (@hasDecl(Project, "assets")) Project.assets else null,
+    });
 }
 
-pub const Stories = struct { entries: []const story.Entry, globals: []const story.Global = &.{} };
+pub const Stories = struct {
+    entries: []const story.Entry,
+    globals: []const story.Global = &.{},
+    head: ?*const fn (*Html) anyerror!void = null,
+    assets: ?[]const u8 = null,
+};
 
 pub fn answer(gpa: std.mem.Allocator, in: *std.Io.Reader, out: *std.Io.Writer, stories: Stories) !void {
     var state: std.heap.ArenaAllocator = .init(gpa);
@@ -55,7 +65,11 @@ fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request
                 .name = entry.name,
                 .args = try entry.args(arena),
             };
-            return .{ .index = .{ .stories = infos, .globals = stories.globals } };
+            var head: std.Io.Writer.Allocating = .init(arena);
+            var h: Html = .init(&head.writer);
+            if (stories.head) |write| write(&h) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the project's head returned error.{t}", .{e}));
+            h.finish() catch return failure(.render_failed, try std.fmt.allocPrint(arena, "the project's head never closed <{s}>", .{h.stack[h.depth - 1]}));
+            return .{ .index = .{ .stories = infos, .globals = stories.globals, .head = head.written(), .assets = stories.assets } };
         },
         .render => |render| {
             const entry = for (stories.entries) |entry| {

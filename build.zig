@@ -4,8 +4,8 @@ pub const StoriesOptions = struct {
     /// Searched, with everything below it, for files that end in ".stories.zig". Relative to build.zig.
     /// Story files can import anything inside it.
     dir: []const u8,
-    /// A file in `dir`, relative to it, that applies to every story. It can declare `globals` and
-    /// `decorators`.
+    /// A file in `dir`, relative to it, that applies to every story. It can declare `globals`,
+    /// `decorators`, `head`, and `assets`.
     project: ?[]const u8 = null,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,

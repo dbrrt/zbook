@@ -3,6 +3,7 @@
 const std = @import("std");
 const bolt = @import("bolt");
 const zbook = @import("zbook");
+const assets = @import("assets.zig");
 const manager = @import("manager.zig");
 const Renderer = @import("Renderer.zig");
 const Workshop = @import("Workshop.zig");
@@ -19,6 +20,8 @@ pub const Reply = struct {
 };
 
 const manager_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/// Applies to an asset that is opened by itself, such as an SVG image with a script inside.
+const asset_policy = "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src 'self'; sandbox; frame-ancestors 'self'";
 /// A story may run its own scripts, but only zbook may frame it.
 const preview_policy = "frame-ancestors 'self'";
 
@@ -44,6 +47,11 @@ pub const Site = struct {
         defer site.workshop.release(now);
         const revision = try std.fmt.allocPrint(arena, "{x}-{d}", .{ site.session, now.revision });
         if (std.mem.eql(u8, path, "/_zbook/revision")) return plain(200, revision);
+
+        if (std.mem.cutPrefix(u8, path, "/assets/")) |name| if (now.build) |b| if (b.assets) |directory| {
+            const file = try assets.read(arena, site.workshop.io, directory, name) orelse return plain(404, "Not found\n");
+            return .{ .content_type = file.content_type, .body = file.body, .policy = asset_policy };
+        };
 
         const stories = if (now.build) |b| b.stories else &.{};
         const globals = if (now.build) |b| b.globals else &.{};
@@ -81,6 +89,7 @@ pub const Site = struct {
             page.notices = &.{stale orelse .{ .heading = "There is no story with this link" }};
             return page.reply(arena, 404);
         };
+        page.head = build.head;
         page.title = try std.fmt.allocPrint(arena, "{s} / {s}", .{ s.title, s.name });
         var failed: Notice = .{ .heading = "This story did not render" };
         switch (try build.renderer.ask(arena, .{ .render = .{ .id = id, .args = view.args, .globals = view.globals } })) {
@@ -137,6 +146,7 @@ const Notice = struct {
 const Preview = struct {
     title: []const u8 = "zbook",
     revision: []const u8,
+    head: []const u8 = "",
     html: []const u8 = "",
     notices: []const Notice = &.{},
     /// Whether there is a story under the notices.
@@ -157,6 +167,7 @@ const Preview = struct {
         try h.open("meta", .{ .name = "viewport", .content = "width=device-width, initial-scale=1" });
         try h.element("title", .{}, p.title);
         try manager.liveScript(&h, p.revision);
+        try h.markup(zbook.raw(p.head));
         try h.close("head");
         try h.open("body", .{});
         try h.markup(zbook.raw(p.html));
@@ -286,6 +297,7 @@ test "routes" {
     try testing.expectEqual(302, home.status);
     try testing.expectEqualStrings("/story/misbehaving--fine", home.location.?);
 
+    const home_page = try site.respond(arena, .GET, home.location.?, "", local);
     const fine = try site.respond(arena, .GET, "/preview/misbehaving--fine", "", "127.0.0.1:6006");
     try testing.expectEqual(200, fine.status);
     try testing.expect(std.mem.indexOf(u8, fine.body, "<body><p>fine</p></body>") != null);
@@ -314,6 +326,13 @@ test "routes" {
     try testing.expect(std.mem.indexOf(u8, dark.body, "href=\"/story/misbehaving--fine?global.theme=dark\"") != null);
     const darker = try site.respond(arena, .GET, "/preview/misbehaving--fine", "global.theme=dark", local);
     try testing.expect(std.mem.indexOf(u8, darker.body, "<i>dark</i><p>fine</p>") != null);
+
+    // The project's head and assets reach previews, and zbook's own style does not.
+    try testing.expect(std.mem.indexOf(u8, fine.body, "<link rel=\"stylesheet\" href=\"/assets/renderer.zig\">") != null);
+    try testing.expect(std.mem.indexOf(u8, fine.body, "manager.css") == null);
+    try testing.expect(std.mem.indexOf(u8, home_page.body, "/assets/") == null);
+    try testing.expectEqual(200, (try site.respond(arena, .GET, "/assets/renderer.zig", "", local)).status);
+    try testing.expectEqual(404, (try site.respond(arena, .GET, "/assets/../build.zig", "", local)).status);
 
     const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", "", local);
     try testing.expect(std.mem.indexOf(u8, panic.body, "the story panicked") != null);

@@ -16,7 +16,14 @@ pub const Request = union(enum) {
 
 pub const Response = union(enum) {
     hello: struct { version: u32 },
-    index: struct { stories: []const StoryInfo, globals: []const Global = &.{} },
+    index: struct {
+        stories: []const StoryInfo,
+        globals: []const Global = &.{},
+        /// Markup for the head of every preview.
+        head: []const u8 = "",
+        /// A directory, relative to where the renderer runs, to serve under /assets/.
+        assets: ?[]const u8 = null,
+    },
     rendered: struct {
         html: []const u8,
         /// Settings the story did not use.
