@@ -121,6 +121,14 @@ const textOf = (kind, value) => {
   return value instanceof Date ? value.toISOString() : String(value);
 };
 
+/** A slider needs its ends, and a date without a time is all that the browser's control can hold. */
+const controlOf = ({ control }, kind, value) => {
+  if (kind === "number" && control?.type === "range") return { control: "range", min: control.min ?? 0, max: control.max ?? 100, step: control.step ?? 1 };
+  if (kind === "text" && control?.type === "color") return { control: "color" };
+  if (kind === "text" && control?.type === "date" && /^(\d{4}-\d\d-\d\d)?$/.test(value ?? "")) return { control: "date" };
+  return {};
+};
+
 /** What the protocol says about each argument. */
 export const describeArgs = (story) =>
   Object.entries(story.argTypes)
@@ -137,6 +145,8 @@ export const describeArgs = (story) =>
         value,
         options: kind === "choice" ? optionsOf(type).map(optionText) : [],
         start: kind === "json" ? (type.type?.name === "array" ? "[]" : "{}") : null,
+        ...controlOf(type, kind, value),
+        group: type.table?.category ?? "",
         note: kind === "unsupported" ? type.type?.name ?? "this value" : "",
         description: type.description ?? "",
         written: shown === undefined ? null : { type: String(shown), default: initial === undefined ? (value ?? "") : String(initial) },

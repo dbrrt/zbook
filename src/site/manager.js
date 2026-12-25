@@ -103,6 +103,7 @@
     if (target === box) return void search();
     const form = target.form;
     if (form?.id !== "view") return;
+    if (target.type === "range") target.nextElementSibling.value = target.value;
     // Giving an argument a value means that it has one.
     if (target.name.startsWith("arg.")) {
       const none = form.elements["null." + target.name.slice(4)];

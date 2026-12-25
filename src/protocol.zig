@@ -89,6 +89,14 @@ pub const Arg = struct {
     /// Whether it can have no value, which is written as null.
     optional: bool = false,
     value: ?[]const u8 = null,
+    /// How to edit it, where its type alone does not say: `text` as a color or a date, a number on a slider.
+    control: enum { usual, color, date, range } = .usual,
+    /// For `range`.
+    min: f64 = 0,
+    max: f64 = 100,
+    step: f64 = 1,
+    /// Arguments of the same group are shown together, under this name.
+    group: []const u8 = "",
     /// For `choice`: every value it can have. For `json`: a value of each kind, if it can be one of several.
     options: []const []const u8 = &.{},
     /// For `json`: what a new item starts as, if it is a list.

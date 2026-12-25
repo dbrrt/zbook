@@ -66,6 +66,19 @@ zbook shows a control for each field of `Args`: booleans, integers, floats, enum
 optionals, and structs of these. The address keeps what you change, so a copied link shows the same thing:
 `/story/status-badge--empty?arg.count=3`. A value that does not fit is reported and not used.
 
+Where the type does not say how to edit an argument, a hint on `zbook.Meta` does. One that does not fit is a compile
+error:
+
+```zig
+pub const meta: zbook.Meta = .{ .title = "Status/Badge", .hints = &.{
+    .{ .arg = "background", .control = .color, .group = "Look" },
+    .{ .arg = "count", .control = .{ .range = .{ .min = 0, .max = 200 } } },
+    .{ .arg = "test_id", .control = .hidden },
+} };
+```
+
+There is also `.date`. A story file in JavaScript says the same with `argTypes`.
+
 ### Decorators and globals
 
 A decorator writes something around a story. A global is a choice in the toolbar that stays as you move

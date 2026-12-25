@@ -3,6 +3,7 @@ const story = @import("story.zig");
 const html = @import("html.zig");
 
 pub const Meta = story.Meta;
+pub const Hint = story.Hint;
 pub const Story = story.Story;
 pub const Canvas = story.Canvas;
 pub const Decorator = story.Decorator;

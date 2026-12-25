@@ -435,7 +435,10 @@ fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
     if (page.view.args.len > 0) try h.element("a", .{ .href = try page.story(s) }, "Reset");
     try h.element("button", .{}, "Apply");
     try h.close("header");
-    for (s.args, 0..) |arg, i| {
+    var group: []const u8 = "";
+    for (try grouped(page.arena, s.args), 0..) |arg, i| {
+        if (!std.mem.eql(u8, arg.group, group)) try h.element("h3", .{}, arg.group);
+        group = arg.group;
         const setting = page.view.arg(arg.name);
         const value = if (setting) |x| x.value else arg.value;
         const id = try std.fmt.allocPrint(page.arena, "arg-{d}", .{i});
@@ -465,12 +468,44 @@ fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
     try h.close("form");
 }
 
+/// Arguments without a group first, then each group where it first appears.
+fn grouped(arena: std.mem.Allocator, args: []const protocol.Arg) error{OutOfMemory}![]const protocol.Arg {
+    var groups: std.StringArrayHashMapUnmanaged(void) = .empty;
+    try groups.put(arena, "", {});
+    for (args) |arg| try groups.put(arena, arg.group, {});
+    var list: std.ArrayList(protocol.Arg) = try .initCapacity(arena, args.len);
+    for (groups.keys()) |group| for (args) |arg| if (std.mem.eql(u8, arg.group, group)) list.appendAssumeCapacity(arg);
+    return list.items;
+}
+
+/// Browsers replace a value that these inputs cannot hold, which would change the story.
+fn holds(control_kind: @FieldType(protocol.Arg, "control"), text: []const u8) bool {
+    return switch (control_kind) {
+        .color => text.len == 0 or text.len == 7 and text[0] == '#' and for (text[1..]) |c| {
+            if (!std.ascii.isHex(c)) break false;
+        } else true,
+        .date => text.len == 0 or text.len == 10 and text[4] == '-' and text[7] == '-' and for (text) |c| {
+            if (c != '-' and !std.ascii.isDigit(c)) break false;
+        } else true,
+        .range, .usual => true,
+    };
+}
+
 fn described(arg: protocol.Arg) ?[]const u8 {
     return if (arg.description.len > 0) arg.description else null;
 }
 
 fn control(arena: std.mem.Allocator, h: *Html, arg: protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Error!void {
     const text = value orelse "";
+    if (arg.control != .usual and holds(arg.control, text)) switch (arg.control) {
+        .usual => unreachable,
+        .color => return h.open("input", .{ .type = "color", .id = id, .name = name, .value = if (text.len > 0) text else "#000000" }),
+        .date => return h.open("input", .{ .type = "date", .id = id, .name = name, .value = text }),
+        .range => {
+            try h.open("input", .{ .type = "range", .id = id, .name = name, .value = text, .min = arg.min, .max = arg.max, .step = arg.step });
+            return h.element("output", .{ .@"for" = id }, text);
+        },
+    };
     switch (arg.type) {
         .unsupported => unreachable,
         .boolean => {

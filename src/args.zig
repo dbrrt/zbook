@@ -49,6 +49,17 @@ fn describeFields(arena: std.mem.Allocator, list: *std.ArrayList(Arg), comptime 
     }
 }
 
+/// The type of the argument with this name in `Args`, if there is one.
+pub fn typeOf(comptime Args: type, comptime name: []const u8) ?Arg.Type {
+    if (@typeInfo(Args) != .@"struct") return null;
+    for (@typeInfo(Args).@"struct".fields) |f| {
+        if (isNested(f)) {
+            if (std.mem.cutPrefix(u8, name, f.name ++ ".")) |rest| return typeOf(f.type, rest);
+        } else if (std.mem.eql(u8, name, f.name)) return kindOf(f);
+    }
+    return null;
+}
+
 const Field = std.builtin.Type.StructField;
 
 fn isNested(comptime f: Field) bool {

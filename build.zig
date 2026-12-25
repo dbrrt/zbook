@@ -241,6 +241,8 @@ pub fn build(b: *std.Build) void {
         .{ "duplicate_id", "duplicate story id \"forms-button--big\": used by \"Forms/Button / Big\" and \"forms button / Big\"" },
         .{ "no_stories", "no_stories.a: no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`" },
         .{ "no_render", "no_render.a: \"big\" has nothing to render; add `pub fn render(h: *zbook.Html, args: Args) !void`" },
+        .{ "hint_type", "hint_type.a: the hint for \"label\" does not fit: range is for numbers, and this is text" },
+        .{ "hint_name", "hint_name.a: the hint for \"lable\" matches no argument" },
         .{ "event_handler", "the attribute \"onclick\" holds code, which escaping cannot make safe; pass zbook.raw(...)" },
     }) |case| {
         const object = b.addObject(.{ .name = case[0], .root_module = b.createModule(.{

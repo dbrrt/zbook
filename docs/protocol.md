@@ -33,7 +33,8 @@ contains only lowercase letters, digits, and hyphens, and is unique. Empty lists
 A `json` argument is a list or an object, written as JSON. It can have an `item`, what a new item of the list starts
 as, a `start` for when it has no value, and `options`, with a value of each kind if it can be one of several.
 `unsupported` has a `note` instead, which names the real type. Values are always text, such as `"true"` or
-`"12"`; an `optional` argument without a value has `null`. A field of a nested object is one argument with a
+`"12"`; an `optional` argument without a value has `null`. An argument can have a `group`, and a
+`control`: `color` or `date` for text, or `range` for a number, with `min`, `max`, and `step`. A field of a nested object is one argument with a
 dotted name, such as `author.name`.
 
 `args` in a render request holds only what to change, as `{"name":"size","value":"large"}`. A renderer uses

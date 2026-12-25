@@ -1,7 +1,11 @@
 //! Rows of a name and an amount, with something below them.
+const std = @import("std");
 const zbook = @import("zbook");
 
-pub const meta: zbook.Meta = .{ .title = "Data/List" };
+pub const meta: zbook.Meta = .{ .title = "Data/List", .hints = &.{
+    .{ .arg = "color", .control = .color, .group = "Look" },
+    .{ .arg = "gap", .control = .{ .range = .{ .min = 0, .max = 40 } }, .group = "Look" },
+} };
 
 const Row = struct { name: []const u8, amount: i32 = 0, is_new: bool = false };
 
@@ -11,10 +15,13 @@ const Args = struct {
     note: ?struct { text: []const u8, author: []const u8 = "Ada" } = null,
     /// What is below the rows.
     footer: union(enum) { nothing, total, text: []const u8 } = .total,
+    color: []const u8 = "#1f2125",
+    gap: u8 = 4,
 };
 
 pub fn render(h: *zbook.Html, args: Args) !void {
-    try h.open("ul", .{});
+    var style: [100]u8 = undefined;
+    try h.open("ul", .{ .style = try std.fmt.bufPrint(&style, "color: {s}; display: grid; gap: {d}px", .{ args.color, args.gap }) });
     var total: i64 = 0;
     for (args.rows) |row| {
         total += row.amount;

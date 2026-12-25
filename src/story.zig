@@ -17,6 +17,29 @@ pub const Meta = struct {
     actions: []const []const u8 = &.{ "click", "input", "submit" },
     /// Rules of accessibility that these stories break on purpose, such as "contrast".
     ignored_rules: []const []const u8 = &.{},
+    /// How to edit arguments whose type does not say it.
+    hints: []const Hint = &.{},
+};
+
+/// About one argument of the stories in a file. One that does not fit the argument is a compile error.
+pub const Hint = struct {
+    /// Its name, such as "size" or "author.name".
+    arg: []const u8,
+    control: Control = .usual,
+    /// Shows it under this heading, with others of the same group.
+    group: []const u8 = "",
+
+    pub const Control = union(enum) {
+        usual,
+        /// Text such as "#0b57d0".
+        color,
+        /// Text such as "2026-12-31".
+        date,
+        /// A slider for a number.
+        range: struct { min: f64, max: f64, step: f64 = 1 },
+        /// Leaves it out of the panel and the documentation. A link can still set it.
+        hidden,
+    };
 };
 
 /// How zbook first shows a story. The toolbar can change it. A story's own settings replace its file's.
@@ -154,8 +177,10 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .origin = .{ .file = @typeName(File), .declaration = decl.name, .args = @typeName(@TypeOf(value.args)) },
             .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {
+                const hints = checkedHints(File, @TypeOf(value).StoryArgs, meta.hints);
+
                 fn describe(arena: std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg {
-                    return args_of.describe(arena, value.args);
+                    return hinted(arena, try args_of.describe(arena, value.args), hints);
                 }
             }.describe,
             .render = renderer(Project, File, decl.name),
@@ -163,6 +188,50 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
     }
     if (entries.len == 0) @compileError(@typeName(File) ++ ": no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`");
     return entries;
+}
+
+fn checkedHints(comptime File: type, comptime Args: type, comptime hints: []const Hint) []const Hint {
+    for (hints, 0..) |hint, i| {
+        const where = @typeName(File) ++ ": the hint for \"" ++ hint.arg ++ "\" ";
+        for (hints[0..i]) |other| if (std.mem.eql(u8, other.arg, hint.arg)) @compileError(where ++ "is given twice");
+        const kind = args_of.typeOf(Args, hint.arg) orelse @compileError(where ++ "matches no argument");
+        const fits = switch (hint.control) {
+            .usual, .hidden => true,
+            .color, .date => kind == .text,
+            .range => kind == .integer or kind == .number,
+        };
+        if (!fits) @compileError(where ++ "does not fit: " ++ @tagName(hint.control) ++ " is for " ++ (if (hint.control == .range) "numbers" else "text") ++ ", and this is " ++ @tagName(kind));
+        if (hint.control == .range) {
+            const r = hint.control.range;
+            if (r.step <= 0 or r.min >= r.max) @compileError(where ++ "needs a range from a smaller to a larger number, with a step above 0");
+        }
+    }
+    return hints;
+}
+
+fn hinted(arena: std.mem.Allocator, args: []const protocol.Arg, hints: []const Hint) error{OutOfMemory}![]const protocol.Arg {
+    var list: std.ArrayList(protocol.Arg) = .empty;
+    for (args) |arg| {
+        var a = arg;
+        const hint = for (hints) |hint| {
+            if (std.mem.eql(u8, hint.arg, arg.name)) break hint;
+        } else Hint{ .arg = arg.name };
+        a.group = hint.group;
+        switch (hint.control) {
+            .usual => {},
+            .hidden => continue,
+            .color => a.control = .color,
+            .date => a.control = .date,
+            .range => |r| {
+                a.control = .range;
+                a.min = r.min;
+                a.max = r.max;
+                a.step = r.step;
+            },
+        }
+        try list.append(arena, a);
+    }
+    return list.items;
 }
 
 fn checkedTags(comptime tags: []const []const u8) []const []const u8 {
@@ -291,6 +360,28 @@ test "a story renders with its args, or its own render function" {
     var refused: std.ArrayList(protocol.Refusal) = .empty;
     for (index(struct {}, .{button})) |entry| try entry.render(&h, .{ .arena = testing.allocator, .refused = &refused });
     try testing.expectEqualStrings("<b>Go</b><i>Long</i><b>Go</b>", out.written());
+}
+
+test "hints change how arguments are described" {
+    const Args = struct { back: []const u8 = "#fff", width: u8 = 3, secret: bool = false, on: struct { day: []const u8 = "" } = .{} };
+    const file = struct {
+        pub const meta: Meta = .{ .title = "A", .hints = &.{
+            .{ .arg = "back", .control = .color, .group = "Look" },
+            .{ .arg = "width", .control = .{ .range = .{ .min = 1, .max = 9 } } },
+            .{ .arg = "secret", .control = .hidden },
+            .{ .arg = "on.day", .control = .date },
+        } };
+        pub fn render(_: *Html, _: Args) !void {}
+        pub const one: Story(Args) = .{ .args = .{} };
+    };
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const args = try index(struct {}, .{file})[0].args(state.allocator());
+    try testing.expectEqual(3, args.len);
+    try testing.expectEqual(.color, args[0].control);
+    try testing.expectEqualStrings("Look", args[0].group);
+    try testing.expectEqual(9, args[1].max);
+    try testing.expectEqual(.date, args[2].control);
 }
 
 test "no files give an empty index" {
