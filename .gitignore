@@ -12,3 +12,5 @@ zig-pkg/
 
 # Written by zbook build
 zbook-site/
+node_modules/
+.zbook/

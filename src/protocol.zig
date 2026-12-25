@@ -21,6 +21,8 @@ pub const Response = union(enum) {
         html: []const u8,
         /// Settings the story did not use.
         refused: []const Refusal = &.{},
+        /// Markup for the head of the page that this story alone needs.
+        head: []const u8 = "",
     },
     failure: Failure,
 };
@@ -32,6 +34,8 @@ pub const Index = struct {
     head: []const u8 = "",
     /// A directory, relative to where the renderer runs, to serve under /assets/.
     assets: ?[]const u8 = null,
+    /// A directory of scripts and styles that the renderer made, to serve under /_client/.
+    bundles: ?[]const u8 = null,
     brand: Brand = .{},
     /// Markdown files, which become pages of their own.
     pages: []const File = &.{},
@@ -83,15 +87,19 @@ pub const Arg = struct {
     /// Whether it can have no value, which is written as null.
     optional: bool = false,
     value: ?[]const u8 = null,
-    /// For `choice`: every value it can have.
+    /// For `choice`: every value it can have. For `json`: a value of each kind, if it can be one of several.
     options: []const []const u8 = &.{},
+    /// For `json`: what a new item starts as, if it is a list.
+    item: ?[]const u8 = null,
+    /// For `json`: what it starts as when it has no value.
+    start: ?[]const u8 = null,
     /// For `unsupported`: what it is instead.
     note: []const u8 = "",
     description: []const u8 = "",
     /// Its type and default as the component's source has them.
     written: ?struct { type: []const u8, default: []const u8 = "" } = null,
 
-    pub const Type = enum { boolean, integer, number, text, choice, unsupported };
+    pub const Type = enum { boolean, integer, number, text, choice, json, unsupported };
 };
 
 /// A choice that applies to every story, such as a theme. The first option is the default.

@@ -25,7 +25,7 @@ pub const Site = struct {
 
         const now = try s.workshop.view(arena);
         defer s.workshop.release(now);
-        if (std.mem.cutPrefix(u8, path, "/assets/")) |name| if (now.build) |b| if (b.index.assets) |directory| {
+        inline for (.{ .{ "/assets/", "assets" }, .{ "/_client/", "bundles" } }) |place| if (std.mem.cutPrefix(u8, path, place[0])) |name| if (now.build) |b| if (@field(b.index, place[1])) |directory| {
             const file = try assets.read(arena, s.workshop.io, directory, name) orelse return plain(404, "Not found\n");
             return .{ .content_type = file.content_type, .body = file.body, .policy = asset_policy };
         };
@@ -170,7 +170,7 @@ test "routes" {
     defer tmp.cleanup();
     var workshop: Workshop = .{ .gpa = testing.allocator, .io = testing.io, .store = try tmp.dir.realPathFileAlloc(testing.io, ".", arena) };
     defer workshop.deinit();
-    try workshop.load(@import("test_options").renderer_fixture);
+    try workshop.load(.{ .file = @import("test_options").renderer_fixture });
     const answers: Site = .{ .workshop = &workshop };
     const local = "localhost:6006";
 
@@ -256,7 +256,7 @@ test "a failed build covers the last good one, and pages can tell that something
     }
 
     const before = try answers.respond(arena, .GET, "/_zbook/revision", "", host);
-    try workshop.load(@import("test_options").renderer_fixture);
+    try workshop.load(.{ .file = @import("test_options").renderer_fixture });
     const after = try answers.respond(arena, .GET, "/_zbook/revision", "", host);
     try testing.expect(!std.mem.eql(u8, before.body, after.body));
 

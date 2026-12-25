@@ -2,28 +2,142 @@
 const std = @import("std");
 
 /// Where the build helper in build.zig installs the stories.
-pub const stories_program = "zig-out/bin/zbook-stories";
+const stories_program = "zig-out/bin/zbook-stories";
 
 /// The same stories as WebAssembly, from the step "zbook-wasm".
 pub const wasm_program = "zig-out/bin/zbook-wasm.wasm";
 
-pub const Result = union(enum) {
-    built,
-    /// What the compiler said, or why it could not run.
-    failed: []u8,
+/// The settings of a project whose stories are written in JavaScript. Without it, a project is written in Zig.
+const settings_file = "zbook.json";
+
+const adapter = [_][2][]const u8{
+    .{ "adapter.mjs", @embedFile("../js/adapter.mjs") },
+    .{ "csf.js", @embedFile("../js/csf.js") },
+    .{ "client.js", @embedFile("../js/client.js") },
+    .{ "html.server.js", @embedFile("../js/html.server.js") },
+    .{ "html.client.js", @embedFile("../js/html.client.js") },
+    .{ "react.js", @embedFile("../js/react.js") },
+    .{ "react.server.js", @embedFile("../js/react.server.js") },
+    .{ "react.client.js", @embedFile("../js/react.client.js") },
+    .{ "vue.js", @embedFile("../js/vue.js") },
+    .{ "vue.server.js", @embedFile("../js/vue.server.js") },
+    .{ "vue.client.js", @embedFile("../js/vue.client.js") },
+    .{ "svelte.js", @embedFile("../js/svelte.js") },
+    .{ "svelte.server.js", @embedFile("../js/svelte.server.js") },
+    .{ "svelte.client.js", @embedFile("../js/svelte.client.js") },
+    .{ "Layers.svelte", @embedFile("../js/Layers.svelte") },
 };
 
-/// Builds the stories of the project in the current directory. The caller frees a failure's text.
-pub fn build(gpa: std.mem.Allocator, io: std.Io, step: []const u8) !Result {
-    const result = std.process.run(gpa, io, .{ .argv = &.{ "zig", "build", step, "--error-style", "minimal", "--summary", "none" } }) catch |e| switch (e) {
-        error.FileNotFound => return .{ .failed = try gpa.dupe(u8, "zig was not found. Install Zig 0.16 and make sure it is on your PATH.") },
-        else => return e,
+/// The project in the current directory.
+pub const Project = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    language: union(enum) {
+        zig,
+        /// The program that runs the stories.
+        javascript: enum { node, bun },
+    },
+
+    pub const Mode = enum { development, production };
+
+    pub const Result = union(enum) {
+        built: Program,
+        /// What the compiler said, or why it could not run.
+        failed: []u8,
     };
-    defer gpa.free(result.stdout);
-    defer gpa.free(result.stderr);
-    if (result.term == .exited and result.term.exited == 0) return .built;
-    return .{ .failed = try sourcePaths(gpa, result.stderr) };
-}
+
+    pub fn open(gpa: std.mem.Allocator, io: std.Io) !Project {
+        const cwd = std.Io.Dir.cwd();
+        var p: Project = .{ .gpa = gpa, .io = io, .language = .zig };
+        const text = cwd.readFileAlloc(io, settings_file, gpa, .limited(1024 * 1024)) catch |e| return if (e == error.FileNotFound) p else e;
+        defer gpa.free(text);
+        // The adapter explains what is wrong with a file that cannot be read.
+        const asked = std.json.parseFromSlice(struct { runtime: ?enum { node, bun } = null }, gpa, text, .{ .ignore_unknown_fields = true }) catch null;
+        defer if (asked) |a| a.deinit();
+        const uses_bun = for ([_][]const u8{ "bun.lock", "bun.lockb" }) |name| {
+            cwd.access(io, name, .{}) catch continue;
+            break true;
+        } else false;
+        p.language = .{ .javascript = if (uses_bun) .bun else .node };
+        if (asked) |a| if (a.value.runtime) |runtime| {
+            p.language.javascript = if (runtime == .bun) .bun else .node;
+        };
+        return p;
+    }
+
+    /// A directory that zbook may fill, and that belongs in no repository.
+    pub fn home(p: Project) []const u8 {
+        return if (p.language == .zig) ".zig-cache/zbook" else ".zbook";
+    }
+
+    /// Builds the stories. What it needs is put into `store`. The caller frees a failure's text.
+    pub fn build(p: Project, store: []const u8, mode: Mode) !Result {
+        const runtime = switch (p.language) {
+            .zig => return if (try p.buildStep("zbook-stories")) |text| .{ .failed = text } else .{ .built = .{ .file = stories_program } },
+            .javascript => |runtime| @tagName(runtime),
+        };
+        const cwd = std.Io.Dir.cwd();
+        try cwd.createDirPath(p.io, ".zbook/adapter");
+        // The first keeps this directory out of repositories, the second says how to read the adapter.
+        try p.keep(".zbook/.gitignore", "*\n");
+        try p.keep(".zbook/package.json", "{\"type\":\"module\"}\n");
+        inline for (adapter) |file| try p.keep(".zbook/adapter/" ++ file[0], file[1]);
+        var token: [6]u8 = undefined;
+        p.io.random(&token);
+        const directory = try std.fmt.allocPrint(p.gpa, "{s}/build-{x}", .{ store, token });
+        errdefer p.gpa.free(directory);
+        const result = std.process.run(p.gpa, p.io, .{ .argv = &.{ runtime, ".zbook/adapter/adapter.mjs", "build", directory, @tagName(mode) } }) catch |e| switch (e) {
+            error.FileNotFound => {
+                p.gpa.free(directory);
+                return .{ .failed = try std.fmt.allocPrint(p.gpa, "{s} was not found. Install it, or set \"runtime\" in zbook.json to the other one of node and bun.", .{runtime}) };
+            },
+            else => return e,
+        };
+        defer p.gpa.free(result.stdout);
+        if (result.term == .exited and result.term.exited == 0) {
+            p.gpa.free(result.stderr);
+            return .{ .built = .{ .bundle = .{ .runtime = runtime, .directory = directory } } };
+        }
+        cwd.deleteTree(p.io, directory) catch {};
+        p.gpa.free(directory);
+        return .{ .failed = result.stderr };
+    }
+
+    /// Two copies of zbook may do this at the same time.
+    fn keep(p: Project, path: []const u8, text: []const u8) !void {
+        const cwd = std.Io.Dir.cwd();
+        if (cwd.readFileAlloc(p.io, path, p.gpa, .limited(1024 * 1024))) |old| {
+            defer p.gpa.free(old);
+            if (std.mem.eql(u8, old, text)) return;
+        } else |e| if (e == error.OutOfMemory) return e;
+        var token: [6]u8 = undefined;
+        p.io.random(&token);
+        const fresh = try std.fmt.allocPrint(p.gpa, "{s}.{x}", .{ path, token });
+        defer p.gpa.free(fresh);
+        try cwd.writeFile(p.io, .{ .sub_path = fresh, .data = text });
+        try cwd.rename(fresh, cwd, path, p.io);
+    }
+
+    /// Runs a step of build.zig. Returns what the compiler said if it failed, for the caller to free.
+    pub fn buildStep(p: Project, step: []const u8) !?[]u8 {
+        const result = std.process.run(p.gpa, p.io, .{ .argv = &.{ "zig", "build", step, "--error-style", "minimal", "--summary", "none" } }) catch |e| switch (e) {
+            error.FileNotFound => return try p.gpa.dupe(u8, "zig was not found. Install Zig 0.16 and make sure it is on your PATH."),
+            else => return e,
+        };
+        defer p.gpa.free(result.stdout);
+        defer p.gpa.free(result.stderr);
+        if (result.term == .exited and result.term.exited == 0) return null;
+        return try sourcePaths(p.gpa, result.stderr);
+    }
+};
+
+/// Something that answers for stories.
+pub const Program = union(enum) {
+    /// The next build overwrites it, so whoever uses it makes a copy.
+    file: []const u8,
+    /// A directory for the adapter, made for this build alone. Whoever uses it frees the name.
+    bundle: struct { runtime: []const u8, directory: []const u8 },
+};
 
 /// The build helper compiles a copy of the sources in Zig's cache. This turns paths into that copy
 /// back into paths in the project: "/x/.zig-cache/o/<hash>/src/a.zig" becomes "src/a.zig".
@@ -55,7 +169,8 @@ pub fn fingerprint(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !u64 {
     // Added up, because directory order is not stable.
     var sum: u64 = 0;
     while (try walker.next(io)) |entry| {
-        if (entry.basename[0] == '.') continue;
+        // Many projects keep the settings of their stories in this one.
+        if (entry.basename[0] == '.' and !std.mem.eql(u8, entry.basename, ".storybook")) continue;
         if (entry.kind == .directory) {
             const generated = for ([_][]const u8{ "zig-out", "zig-pkg", "node_modules", "zbook-site" }) |name| {
                 if (std.mem.eql(u8, entry.basename, name)) break true;

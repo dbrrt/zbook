@@ -4,6 +4,7 @@ const std = @import("std");
 const protocol = @import("zbook").protocol;
 const Renderer = @import("Renderer.zig");
 const docs = @import("docs.zig");
+const Program = @import("project.zig").Program;
 const Workshop = @This();
 
 gpa: std.mem.Allocator,
@@ -26,6 +27,8 @@ pub const Build = struct {
     renderer: Renderer,
     /// Its stories are in the order of the sidebar.
     index: protocol.Index = .{ .stories = &.{} },
+    /// The file or directory that goes away with this build.
+    made: []const u8 = "",
     users: u32 = 1,
 };
 
@@ -60,7 +63,7 @@ pub fn fail(w: *Workshop, problem: []const u8) error{OutOfMemory}!void {
 }
 
 /// Starts `program` and switches to it. If it does not work, this is the same as `fail`.
-pub fn load(w: *Workshop, program: []const u8) !void {
+pub fn load(w: *Workshop, program: Program) !void {
     const new = try w.gpa.create(Build);
     new.* = .{ .state = .init(w.gpa), .renderer = .{ .io = w.io, .argv = &.{} } };
     var unused = true;
@@ -69,10 +72,20 @@ pub fn load(w: *Workshop, program: []const u8) !void {
 
     w.loads += 1;
     const cwd = std.Io.Dir.cwd();
-    const copy = try std.fmt.allocPrint(arena, "{s}/stories-{d}", .{ w.store, w.loads });
-    new.renderer = .{ .io = w.io, .argv = try arena.dupe([]const u8, &.{copy}), .echo = new.renderer.echo and !w.quiet };
-    try cwd.createDirPath(w.io, w.store);
-    cwd.copyFile(program, cwd, copy, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
+    new.renderer.echo = new.renderer.echo and !w.quiet;
+    switch (program) {
+        .file => |path| {
+            new.made = try std.fmt.allocPrint(arena, "{s}/stories-{d}", .{ w.store, w.loads });
+            new.renderer.argv = try arena.dupe([]const u8, &.{new.made});
+            try cwd.createDirPath(w.io, w.store);
+            cwd.copyFile(path, cwd, new.made, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
+        },
+        .bundle => |bundle| {
+            defer w.gpa.free(bundle.directory);
+            new.made = try arena.dupe(u8, bundle.directory);
+            new.renderer.argv = try arena.dupe([]const u8, &.{ bundle.runtime, ".zbook/adapter/adapter.mjs", "serve", new.made });
+        },
+    }
 
     new.index = switch (try docs.load(arena, &new.renderer)) {
         .index => |index| index,
@@ -100,7 +113,7 @@ fn drop(w: *Workshop, b: *Build) void {
 
 fn destroy(w: *Workshop, b: *Build) void {
     b.renderer.deinit();
-    std.Io.Dir.cwd().deleteFile(w.io, b.renderer.argv[0]) catch {};
+    if (b.made.len > 0) std.Io.Dir.cwd().deleteTree(w.io, b.made) catch {};
     b.state.deinit();
     w.gpa.destroy(b);
 }
@@ -125,7 +138,7 @@ test "a new build replaces the old one, and a bad one does not" {
     try testing.expectEqual(null, broken.build);
     try testing.expectEqualStrings("src/a.zig:1:1: error: no", broken.problem.?);
 
-    try w.load(fixture);
+    try w.load(.{ .file = fixture });
     const first = try w.view(arena);
     try testing.expectEqual(null, first.problem);
     try testing.expect(first.revision != broken.revision);
@@ -133,7 +146,7 @@ test "a new build replaces the old one, and a bad one does not" {
     // Neither a program that is missing nor one that is no renderer gets to replace it.
     try tmp.dir.writeFile(io, .{ .sub_path = "junk", .data = "junk" });
     for ([_][]const u8{ "missing", "junk" }) |name| {
-        try w.load(try std.fs.path.join(arena, &.{ store, name }));
+        try w.load(.{ .file = try std.fs.path.join(arena, &.{ store, name }) });
         const after = try w.view(arena);
         defer w.release(after);
         try testing.expectEqual(first.build, after.build);
@@ -141,7 +154,7 @@ test "a new build replaces the old one, and a bad one does not" {
     }
 
     // A request that began before the swap still finishes with the build it began with.
-    try w.load(fixture);
+    try w.load(.{ .file = fixture });
     const second = try w.view(arena);
     try testing.expect(first.build != second.build);
     for ([_]View{ first, second }) |v|

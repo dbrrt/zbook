@@ -40,7 +40,9 @@ fn describeFields(arena: std.mem.Allocator, list: *std.ArrayList(Arg), comptime 
                 .type = kind,
                 .optional = Child != f.type,
                 .value = if (kind == .unsupported) null else if (Child == f.type) try print(arena, field) else if (field) |v| try print(arena, v) else null,
-                .options = if (kind == .choice) std.meta.fieldNames(Child) else &.{},
+                .options = if (kind == .choice) std.meta.fieldNames(Child) else if (kind == .json) try variants(arena, Child) else &.{},
+                .item = if (kind == .json) try newItem(arena, Child) else null,
+                .start = if (kind == .json) try json(arena, comptime blank(Child)) else null,
                 .note = if (kind == .unsupported) @typeName(f.type) else "",
             });
         }
@@ -66,8 +68,65 @@ fn kindOf(comptime f: Field) Arg.Type {
         .int => .integer,
         .float => .number,
         .@"enum" => .choice,
-        else => if (T == []const u8 or T == [:0]const u8) .text else .unsupported,
+        else => if (T == []const u8 or T == [:0]const u8) .text else if (isJson(T, 0)) .json else .unsupported,
     };
+}
+
+/// Whether every part of `T` can be written as JSON and read back.
+fn isJson(comptime T: type, comptime depth: usize) bool {
+    // A type can contain itself.
+    if (depth > 6) return false;
+    return switch (@typeInfo(T)) {
+        .bool, .int, .float => true,
+        .@"enum" => |e| e.is_exhaustive,
+        .optional => |o| isJson(o.child, depth + 1),
+        .array => |a| isJson(a.child, depth + 1),
+        .pointer => |p| p.size == .slice and p.is_const and isJson(p.child, depth + 1),
+        .@"struct" => |s| for (s.fields) |f| {
+            if (f.is_comptime or !isJson(f.type, depth + 1)) break false;
+        } else !s.is_tuple,
+        .@"union" => |u| u.tag_type != null and for (u.fields) |f| {
+            if (f.type != void and !isJson(f.type, depth + 1)) break false;
+        } else true,
+        else => false,
+    };
+}
+
+fn json(arena: std.mem.Allocator, value: anytype) error{OutOfMemory}![]const u8 {
+    return std.json.Stringify.valueAlloc(arena, value, .{});
+}
+
+/// A value to begin with, as empty as `T` allows.
+fn blank(comptime T: type) T {
+    return switch (@typeInfo(T)) {
+        .bool => false,
+        .int, .float => 0,
+        .@"enum" => |e| @enumFromInt(e.fields[0].value),
+        .optional => null,
+        .array => |a| @splat(blank(a.child)),
+        .pointer => &.{},
+        .@"struct" => |s| blk: {
+            var result: T = undefined;
+            for (s.fields) |f| @field(result, f.name) = f.defaultValue() orelse blank(f.type);
+            break :blk result;
+        },
+        .@"union" => |u| @unionInit(T, u.fields[0].name, if (u.fields[0].type == void) {} else blank(u.fields[0].type)),
+        else => comptime unreachable,
+    };
+}
+
+/// For a tagged union, a value of each kind.
+fn variants(arena: std.mem.Allocator, comptime T: type) error{OutOfMemory}![]const []const u8 {
+    if (@typeInfo(T) != .@"union") return &.{};
+    const fields = @typeInfo(T).@"union".fields;
+    const list = try arena.alloc([]const u8, fields.len);
+    inline for (list, fields) |*text, f| text.* = try json(arena, comptime @unionInit(T, f.name, if (f.type == void) {} else blank(f.type)));
+    return list;
+}
+
+/// For a slice, what a new item starts as.
+fn newItem(arena: std.mem.Allocator, comptime T: type) error{OutOfMemory}!?[]const u8 {
+    return if (@typeInfo(T) == .pointer) try json(arena, comptime blank(@typeInfo(T).pointer.child)) else null;
 }
 
 fn print(arena: std.mem.Allocator, value: anytype) error{OutOfMemory}![]const u8 {
@@ -78,7 +137,7 @@ fn print(arena: std.mem.Allocator, value: anytype) error{OutOfMemory}![]const u8
         .@"enum" => |e| inline for (e.fields) |f| {
             if (@intFromEnum(value) == f.value) break f.name;
         } else std.fmt.allocPrint(arena, "{d}", .{@intFromEnum(value)}),
-        else => value,
+        else => if (@TypeOf(value) == []const u8 or @TypeOf(value) == [:0]const u8) value else json(arena, value),
     };
 }
 
@@ -118,6 +177,7 @@ fn parse(arena: std.mem.Allocator, comptime T: type, comptime kind: Arg.Type, te
             return null;
         },
         .text => return if (T == [:0]const u8) try arena.dupeZ(u8, text) else text,
+        .json => return std.json.parseFromSliceLeaky(T, arena, text, .{ .allocate = .alloc_always }) catch |e| if (e == error.OutOfMemory) error.OutOfMemory else null,
         .unsupported => comptime unreachable,
     }
 }
@@ -132,6 +192,7 @@ fn expected(comptime T: type, comptime kind: Arg.Type) []const u8 {
             for (std.meta.fieldNames(T), 0..) |name, i| list = list ++ (if (i == 0) "" else ", ") ++ name;
             break :blk list;
         },
+        .json => "expected JSON in the form of the story's own value",
         .text, .unsupported => "expected text",
     };
 }
@@ -150,8 +211,11 @@ const Everything = struct {
     subtitle: ?[]const u8 = null,
     limit: ?u8 = 7,
     author: struct { name: []const u8 = "Ada", address: struct { zip: u16 = 80 } = .{} } = .{},
-    items: []const u32 = &.{},
-    maybe_author: ?struct { x: u8 } = null,
+    items: []const u32 = &.{4},
+    maybe_author: ?struct { x: u8, note: ?[]const u8 = "n" } = null,
+    shape: union(enum) { none, circle: f32, box: struct { w: u8, h: u8 = 2 } } = .none,
+    rows: []const []const []const u8 = &.{ &.{ "a", "\"" }, &.{} },
+    address: *const u8 = &0,
     @"a.b": bool = false,
 };
 
@@ -173,8 +237,12 @@ test "every supported type survives a round trip, and the rest say so" {
         .{ "limit", .integer, "7", null },
         .{ "author.name", .text, "Ada", "Grace" },
         .{ "author.address.zip", .integer, "80", "81" },
+        .{ "items", .json, "[4]", "[3,1,2]" },
+        .{ "maybe_author", .json, null, "{\"x\":1,\"note\":null}" },
+        .{ "shape", .json, "{\"none\":{}}", "{\"box\":{\"w\":1,\"h\":2}}" },
+        .{ "rows", .json, "[[\"a\",\"\\\"\"],[]]", "[]" },
     };
-    try testing.expectEqual(changes.len + 3, before.len);
+    try testing.expectEqual(changes.len + 2, before.len);
     var settings: [changes.len]protocol.Setting = undefined;
     for (changes, &settings, before[0..changes.len]) |change, *setting, arg| {
         try testing.expectEqualStrings(change[0], arg.name);
@@ -186,6 +254,9 @@ test "every supported type survives a round trip, and the rest say so" {
     const after = try describe(arena, try apply(arena, Everything{}, &settings, &refused));
     try testing.expectEqual(0, refused.items.len);
     for (changes, after[0..changes.len]) |change, arg| try testing.expectEqualDeep(change[3], arg.value);
+    try testing.expectEqualStrings("0", before[12].item.?);
+    try testing.expectEqualStrings("{\"x\":0,\"note\":\"n\"}", before[13].start.?);
+    try testing.expectEqualStrings("{\"box\":{\"w\":0,\"h\":2}}", before[14].options[2]);
     for (before[changes.len..]) |arg| {
         try testing.expectEqual(.unsupported, arg.type);
         try testing.expect(arg.note.len > 0);
@@ -202,7 +273,10 @@ test "what does not fit is refused with a reason and changes nothing" {
         .{ "count", null, "this argument always has a value" },
         .{ "ratio", "nan", "expected a number" },
         .{ "kind", "huge", "expected one of: small, extra large" },
-        .{ "items", "1", "zbook cannot change arguments of type []const u32" },
+        .{ "items", "1", "expected JSON in the form of the story's own value" },
+        .{ "items", "[1,\"x\"]", "expected JSON in the form of the story's own value" },
+        .{ "shape", "{\"none\":{}} x", "expected JSON in the form of the story's own value" },
+        .{ "address", "1", "zbook cannot change arguments of type *const u8" },
         .{ "author", "x", "there is no argument with this name" },
         .{ "author.nope", "x", "there is no argument with this name" },
     };

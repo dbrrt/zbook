@@ -425,7 +425,7 @@ test run {
     const place = try std.fs.path.join(arena, &.{ try tmp.dir.realPathFileAlloc(io, ".", arena), "copies" });
     var workshop: Workshop = .{ .gpa = testing.allocator, .io = io, .store = try tmp.dir.realPathFileAlloc(io, ".", arena), .quiet = true };
     defer workshop.deinit();
-    try workshop.load(@import("test_options").renderer_fixture);
+    try workshop.load(.{ .file = @import("test_options").renderer_fixture });
     const fine: Options = .{ .snapshots = place, .only = &.{"misbehaving--fine"}, .browser = false };
     var updating = fine;
     updating.update = true;

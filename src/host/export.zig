@@ -3,10 +3,9 @@ const std = @import("std");
 const zbook = @import("zbook");
 const site = @import("site");
 const assets = @import("assets.zig");
-const docs = @import("docs.zig");
 const project = @import("project.zig");
 const server = @import("server.zig");
-const Renderer = @import("Renderer.zig");
+const Workshop = @import("Workshop.zig");
 
 pub const Options = struct {
     /// Replaced as a whole.
@@ -21,19 +20,16 @@ const mark = ".zbook-site";
 pub const Error = error{ NotOurs, Failed };
 
 /// Returns the number of stories. Says on standard error what went wrong before it returns `Failed`.
-pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !usize {
+pub fn run(gpa: std.mem.Allocator, io: std.Io, workshop: *Workshop, options: Options) !usize {
     var state: std.heap.ArenaAllocator = .init(gpa);
     defer state.deinit();
     const arena = state.allocator();
     const cwd = std.Io.Dir.cwd();
 
-    var renderer: Renderer = .{ .io = io, .argv = &.{project.stories_program} };
-    defer renderer.deinit();
-    const index = try docs.load(arena, &renderer);
-    const listed = switch (index) {
-        .index => |x| x,
-        .problem => |p| return complain("{s}", .{p}),
-    };
+    const now = try workshop.view(arena);
+    defer workshop.release(now);
+    if (now.problem) |p| return complain("{s}", .{p});
+    const listed = now.build.?.index;
 
     if (cwd.openDir(io, options.out, .{ .iterate = true })) |opened| {
         var dir = opened;
@@ -50,7 +46,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !usize {
 
     var links: site.Variants = .{ .arena = arena };
     var failures: usize = 0;
-    var writer: Pages = .{ .arena = arena, .io = io, .out = out, .index = listed, .renderer = server.rendererOf(&renderer), .variants = &links, .interactive = options.interactive, .failures = &failures };
+    var writer: Pages = .{ .arena = arena, .io = io, .out = out, .index = listed, .renderer = server.rendererOf(&now.build.?.renderer), .variants = &links, .interactive = options.interactive, .failures = &failures };
     inline for (site.files) |file| try write(io, out, "_zbook/" ++ file[0], site.embedded(file[0]));
     try writer.page("/search", "", "search");
     for (listed.stories) |s| {
@@ -74,7 +70,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !usize {
     const home = try site.respond(arena, writer.now(""), "/", "");
     try writer.page(if (home.location) |to| std.mem.trimEnd(u8, to[1..], "/") else "/", "", "");
 
-    if (listed.assets) |directory| {
+    for ([_]?[]const u8{ listed.assets, listed.bundles }, [_][]const u8{ "assets", "_client" }) |from_directory, to| if (from_directory) |directory| {
         var from = cwd.openDir(io, directory, .{ .iterate = true }) catch return complain("The directory of the assets, \"{s}\", cannot be opened.", .{directory});
         defer from.close(io);
         var walker = try from.walk(arena);
@@ -82,9 +78,9 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !usize {
             var name: std.Io.Writer.Allocating = .init(arena);
             try std.Uri.Component.percentEncode(&name.writer, entry.path, isPlain);
             const file = try assets.read(arena, io, directory, name.written()) orelse continue;
-            try write(io, out, try std.fmt.allocPrint(arena, "assets/{s}", .{entry.path}), file.body);
+            try write(io, out, try std.fmt.allocPrint(arena, "{s}/{s}", .{ to, entry.path }), file.body);
         }
-    }
+    };
 
     if (options.interactive) {
         const wasm = try cwd.readFileAlloc(io, project.wasm_program, arena, .unlimited);

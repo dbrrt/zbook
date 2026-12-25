@@ -196,6 +196,23 @@ pub fn build(b: *std.Build) void {
         examples.dependOn(&compare.step);
     } else |_| examples.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: comparing WebAssembly with the server needs Node." }).step);
 
+    const js_tests = b.step("test-js", "Check stories in JavaScript, with the runtimes and frameworks that are installed");
+    if (b.findProgram(&.{"node"}, &.{})) |node| {
+        const same = b.addSystemCommand(&.{node});
+        same.addFileArg(b.path("tests/csf/check.mjs"));
+        // It reads files next to it, which the build does not know of.
+        same.has_side_effects = true;
+        js_tests.dependOn(&same.step);
+        if (has_chrome) {
+            const projects = b.addSystemCommand(&.{node});
+            projects.addFileArg(b.path("tests/js/check.mjs"));
+            projects.addArtifactArg(host);
+            _ = projects.addOutputDirectoryArg("projects");
+            projects.has_side_effects = true;
+            js_tests.dependOn(&projects.step);
+        } else js_tests.dependOn(&b.addSystemCommand(&.{ "echo", chrome_missing }).step);
+    } else |_| js_tests.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: stories in JavaScript need Node." }).step);
+
     const browser_tests = b.step("test-browser", "Check steps, accessibility rules, and screenshots in Chrome");
     if (has_chrome) {
         // Many of these stories have to fail, each for the reason written down in expected.json.

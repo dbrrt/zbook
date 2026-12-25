@@ -29,7 +29,9 @@ contains only lowercase letters, digits, and hyphens, and is unique. Empty lists
 {"name":"size","type":"choice","optional":false,"value":"small","options":["small","large"]}
 ```
 
-`type` is `boolean`, `integer`, `number`, `text`, `choice`, or `unsupported`. Only `choice` has `options`.
+`type` is `boolean`, `integer`, `number`, `text`, `choice`, `json`, or `unsupported`. `choice` has `options`.
+A `json` argument is a list or an object, written as JSON. It can have an `item`, what a new item of the list starts
+as, a `start` for when it has no value, and `options`, with a value of each kind if it can be one of several.
 `unsupported` has a `note` instead, which names the real type. Values are always text, such as `"true"` or
 `"12"`; an `optional` argument without a value has `null`. A field of a nested object is one argument with a
 dotted name, such as `author.name`.
@@ -107,9 +109,11 @@ and `ignored_rules` lists the rules of accessibility that it breaks on purpose, 
 
 The index can have `head`, markup for the head of every preview, and `assets`, a directory relative to where
 the renderer runs. zbook serves the files in it under `/assets/`.
+`bundles` is a directory of scripts and styles that the renderer made. zbook serves it under `/_client/`, also on a
+static site. `rendered` can have a `head` too, with markup that this story alone needs, such as its script.
 `brand` is `{"name":"Acme","logo":"logo.svg"}`, where the logo is one of the assets.
 
 ## Stopping
 
-A renderer exits when its standard input closes. zbook stops one that takes longer than 5 seconds to
+A renderer exits when its standard input closes. zbook allows 30 seconds for the answer to `hello`, so load the stories before giving it. It stops one that takes longer than 5 seconds to
 answer or sends anything it does not understand, and starts a new one for the next request.

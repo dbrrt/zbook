@@ -8,6 +8,8 @@ io: std.Io,
 argv: []const []const u8,
 /// How long one answer may take.
 timeout_ms: i64 = 5_000,
+/// Starting can mean loading a whole framework, on a busy machine.
+start_ms: i64 = 30_000,
 /// Requests take turns: the protocol answers in order.
 mutex: std.Io.Mutex = .init,
 child: ?std.process.Child = null,
@@ -62,6 +64,10 @@ pub fn explain(e: Error) []const u8 {
 
 fn start(r: *Renderer, arena: std.mem.Allocator) Error!void {
     r.child = std.process.spawn(r.io, .{ .argv = r.argv, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe }) catch return error.CannotStart;
+    // This limit is for a story. Starting has its own.
+    const story_ms = r.timeout_ms;
+    r.timeout_ms = @max(r.start_ms, story_ms);
+    defer r.timeout_ms = story_ms;
     const reply = try r.exchange(arena, .{ .hello = .{ .version = protocol.version } });
     if (reply == .hello and reply.hello.version == protocol.version) return;
     r.stop();

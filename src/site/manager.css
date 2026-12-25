@@ -10,7 +10,10 @@ h1 { overflow-wrap: anywhere; }
 a { color: var(--accent); }
 ul { margin: 0; padding: 0; list-style: none; }
 pre { font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-select, textarea, [type=search], [type=number] { border: 1px solid var(--edge); border-radius: 6px; font: inherit; color: inherit; background: var(--page); }
+select, textarea, [type=search], [type=number] { padding-inline: 8px; border: 1px solid var(--edge); border-radius: 6px; font: inherit; color: inherit; background: var(--page); }
+/* Browsers put their own arrow against the border. */
+select { appearance: none; padding-right: 32px; --stroke: transparent 42%, currentColor 42% 58%, transparent 58%; background: linear-gradient(45deg, var(--stroke)) right 17px center / 6px 6px no-repeat, linear-gradient(-45deg, var(--stroke)) right 12px center / 6px 6px no-repeat, var(--page); }
+@media (forced-colors: active) { select { appearance: auto; } }
 button { padding: 3px 10px; border: 1px solid var(--edge); border-radius: 6px; font: inherit; color: inherit; background: var(--page); cursor: pointer; }
 
 nav { position: static; inset: auto; display: block; width: auto; height: auto; overflow: auto; margin: 0; padding: 16px 12px; border: 0; border-right: 1px solid var(--line); color: inherit; background: var(--side); }
@@ -33,13 +36,13 @@ dd { margin: 0; }
 kbd { padding: 1px 6px; border: 1px solid var(--edge); border-radius: 4px; font: 12px ui-monospace, monospace; }
 .settings { display: grid; gap: 6px; margin: 8px; }
 .settings label { display: flex; justify-content: space-between; align-items: center; }
-.settings select { padding: 3px 6px; }
+.settings select { padding-block: 3px; }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 main > header a { margin-left: auto; white-space: nowrap; }
 .choice { display: flex; align-items: center; gap: 6px; text-transform: capitalize; }
-.choice select { padding: 3px 6px; }
+.choice select { padding-block: 3px; }
 .canvas { flex: 1; display: grid; min-width: 0; min-height: 0; overflow: auto; background: light-dark(#e8eaee, #26292e); }
 iframe { border: 0; }
 #preview { background: #fff; }
@@ -94,6 +97,15 @@ nav .docs { font-style: italic; }
 #steps li[data-state=passed]::after { content: " \2713" / " passed"; }
 #steps li[data-state=failed] { font-weight: 600; }
 #steps li[data-state=failed]::after { content: " \2717" / " failed"; }
+zbook-json { flex: 1; min-width: 0; }
+.json ol { margin: 0 0 4px; padding: 0; list-style: none; }
+.json li { display: flex; gap: 4px; margin-bottom: 4px; align-items: start; }
+.json li > :first-child { flex: 1; min-width: 0; }
+.json button { min-width: 32px; }
+.json button:disabled { opacity: 0.4; }
+.json .fields { display: grid; gap: 4px; padding-left: 8px; border-left: 2px solid var(--line); }
+.json label { display: grid; gap: 2px; justify-items: start; }
+.json select { margin-bottom: 4px; }
 #log code { overflow-wrap: anywhere; }
 .controls header { padding: 6px 16px; border: 0; }
 .controls header button { margin-left: auto; }
@@ -101,7 +113,7 @@ nav .docs { font-style: italic; }
 .control > :first-child { padding: 4px 0; overflow-wrap: anywhere; }
 .control .note { padding: 4px 0; }
 .value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 30px; }
-.value > :is(textarea, select, [type=number]) { width: 100%; max-width: 420px; padding: 4px 8px; }
+.value > :is(textarea, select, [type=number]), .json :is(textarea, select, [type=number]), zbook-json > textarea { width: 100%; max-width: 420px; padding-block: 4px; }
 textarea { field-sizing: content; max-height: 200px; resize: vertical; }
 .none { display: flex; align-items: center; gap: 6px; }
 

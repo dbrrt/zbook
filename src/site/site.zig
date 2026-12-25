@@ -99,6 +99,7 @@ pub const files = .{
     .{ "roles.js", "text/javascript" },
     .{ "steps.js", "text/javascript" },
     .{ "accessibility.js", "text/javascript" },
+    .{ "editor.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };
 
@@ -107,11 +108,13 @@ pub fn embedded(comptime name: []const u8) []const u8 {
 }
 
 /// The reply lives in `arena`.
-pub fn respond(arena: std.mem.Allocator, now: Now, path: []const u8, query: []const u8) error{OutOfMemory}!Reply {
-    inline for (files) |file| if (std.mem.eql(u8, path, "/_zbook/" ++ file[0]))
+pub fn respond(arena: std.mem.Allocator, now: Now, encoded_path: []const u8, query: []const u8) error{OutOfMemory}!Reply {
+    inline for (files) |file| if (std.mem.eql(u8, encoded_path, "/_zbook/" ++ file[0]))
         return .{ .content_type = file[1] ++ "; charset=utf-8", .body = @embedFile(file[0]) };
-    if (std.mem.eql(u8, path, "/_zbook/revision")) return plain(200, now.revision);
+    if (std.mem.eql(u8, encoded_path, "/_zbook/revision")) return plain(200, now.revision);
 
+    // Ids can have letters that addresses cannot.
+    const path = std.Uri.percentDecodeInPlace(try arena.dupe(u8, encoded_path));
     const book: protocol.Index = now.book orelse .{ .stories = &.{} };
     const asked = try View.parse(arena, query);
     var page: manager.Page = .{
@@ -189,6 +192,7 @@ fn preview(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) erro
     switch (try render(arena, now, asked, id)) {
         .rendered => |rendered| {
             page.html = try withRoot(arena, now.links, rendered.html);
+            page.own_head = try withRoot(arena, now.links, rendered.head);
             page.over_story = true;
             page.tools = asked.tools;
             var notices: std.ArrayList(Notice) = .empty;
@@ -209,10 +213,10 @@ fn withRoot(arena: std.mem.Allocator, links: Links, html: []const u8) error{OutO
     if (std.mem.eql(u8, links.root, "/")) return html;
     var result = html;
     // Quotes in text are escaped, so these are attributes, or styles inside them.
-    for ([_][]const u8{ "=\"", "url(", "url('", "url(&#39;", "url(&quot;" }) |before| {
-        const from = try std.fmt.allocPrint(arena, "{s}/assets/", .{before});
-        result = try std.mem.replaceOwned(u8, arena, result, from, try std.fmt.allocPrint(arena, "{s}{s}assets/", .{ before, links.root }));
-    }
+    for ([_][]const u8{ "=\"", "url(", "url('", "url(&#39;", "url(&quot;" }) |before| for ([_][]const u8{ "assets/", "_client/" }) |place| {
+        const from = try std.fmt.allocPrint(arena, "{s}/{s}", .{ before, place });
+        result = try std.mem.replaceOwned(u8, arena, result, from, try std.fmt.allocPrint(arena, "{s}{s}{s}", .{ before, links.root, place }));
+    };
     return result;
 }
 
@@ -273,6 +277,7 @@ const Preview = struct {
     title: []const u8 = "zbook",
     revision: []const u8,
     head: []const u8 = "",
+    own_head: []const u8 = "",
     tools: []const protocol.Setting = &.{},
     story: ?StoryInfo = null,
     html: []const u8 = "",
@@ -291,6 +296,7 @@ const Preview = struct {
         try manager.begin(&h, p.links, p.title, null);
         try manager.liveScript(&h, p.links, p.revision);
         try h.markup(zbook.raw(p.head));
+        try h.markup(zbook.raw(p.own_head));
         if (p.story) |s| {
             try canvas.write(&h, p.links, p.tools, s.canvas);
             if (s.actions.len > 0) {

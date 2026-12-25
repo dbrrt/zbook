@@ -124,6 +124,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     try begin(&h, page.links, title, "manager.css");
     try liveScript(&h, page.links, page.revision);
     try script(&h, page.links, "manager.js");
+    if (page.content == .story and page.links.interactive) try script(&h, page.links, "editor.js");
     try h.close("head");
     try h.open("body", .{});
 
@@ -450,7 +451,7 @@ fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
         }
         try h.element("label", .{ .@"for" = id, .title = described(arg) }, arg.name);
         try h.open("span", .{ .class = "value" });
-        try control(h, arg, id, name, value);
+        try control(page.arena, h, arg, id, name, value);
         if (arg.optional) {
             try h.open("label", .{ .class = "none" });
             try h.open("input", .{ .type = "checkbox", .name = try std.fmt.allocPrint(page.arena, "null.{s}", .{arg.name}), .value = 1, .checked = value == null });
@@ -468,7 +469,7 @@ fn described(arg: protocol.Arg) ?[]const u8 {
     return if (arg.description.len > 0) arg.description else null;
 }
 
-fn control(h: *Html, arg: protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Html.Error!void {
+fn control(arena: std.mem.Allocator, h: *Html, arg: protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Error!void {
     const text = value orelse "";
     switch (arg.type) {
         .unsupported => unreachable,
@@ -484,6 +485,14 @@ fn control(h: *Html, arg: protocol.Arg, id: []const u8, name: []const u8, value:
             .name = name,
             .value = text,
         }),
+        .json => {
+            try h.open("zbook-json", .{ .@"data-item" = arg.item, .@"data-start" = arg.start, .@"data-options" = if (arg.options.len > 0) try std.json.Stringify.valueAlloc(arena, arg.options, .{}) else null });
+            try h.open("textarea", .{ .id = id, .name = name, .rows = 2, .spellcheck = "false" });
+            try h.text("\n");
+            try h.text(text);
+            try h.close("textarea");
+            try h.close("zbook-json");
+        },
         .text => {
             try h.open("textarea", .{ .id = id, .name = name, .rows = 1 });
             // Browsers drop the first newline.

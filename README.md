@@ -8,8 +8,8 @@ renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
   <img src="docs/images/workshop-light.png" alt="The workshop: a tree of stories on the left, a sign-in form as the preview, and controls for its arguments below it.">
 </picture>
 
-**Status:** early. You can browse and preview stories written in Zig, and the browser follows as you save.
-JavaScript frameworks are planned.
+**Status:** early. You can browse, preview, and test stories written in Zig, or in JavaScript and TypeScript with
+React, Vue, Svelte, or plain HTML. The browser follows as you save.
 It has been tried on Linux only so far.
 
 ## Try it
@@ -62,8 +62,8 @@ These appear as "Empty" and "Many unread" under Status, Badge. Each has a perman
 
 ### Controls
 
-zbook shows a control for each field of `Args`: booleans, integers, floats, enums, text, optionals of
-these, and structs of these. The address keeps what you change, so a copied link shows the same thing:
+zbook shows a control for each field of `Args`: booleans, integers, floats, enums, text, lists, tagged unions,
+optionals, and structs of these. The address keeps what you change, so a copied link shows the same thing:
 `/story/status-badge--empty?arg.count=3`. A value that does not fit is reported and not used.
 
 ### Decorators and globals
@@ -238,6 +238,33 @@ jobs:
         with: { name: results, path: results.xml }
 ```
 
+### Stories in JavaScript
+
+Put a `zbook.json` next to `package.json`, and `zbook dev`, `zbook test`, and `zbook build` read files in Component
+Story Format 3, such as `button.stories.tsx`:
+
+```json
+{ "stories": "src", "framework": "react", "project": ".storybook/preview.tsx" }
+```
+
+| Setting | Meaning |
+|---|---|
+| `stories` | The directory of the stories, or a list of them. `src` if left out |
+| `framework` | `react`, `vue`, `svelte`, or `html` for functions that return a string. If left out, the one in `package.json` |
+| `project` | A file with decorators, parameters, and globals for all stories |
+| `runtime` | `node` or `bun`. If left out, Bun where there is a `bun.lock` |
+| `assets`, `head`, `brand` | A directory to serve under `/assets/`, a file with markup for the head, and `{ "name", "logo" }` |
+
+The server renders the complete HTML, and the browser then hydrates it. A difference between the two fails
+`zbook test`. A story that only works in a browser sets `parameters: { zbook: { server: false } }`. Steps, canvas, and
+screenshot settings go into `parameters.zbook` as well.
+
+Node needs `esbuild` in the project, and Bun has its own bundler. zbook compiles Svelte and Vue components with the
+compiler that the project has installed. It writes to `.zbook`, which ignores itself in Git.
+
+Not supported: `play` functions, addons, MDX, and settings of Vite or webpack. A website from `zbook build` has no
+controls or search for these stories.
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as
@@ -255,4 +282,6 @@ up, with the compiler's message over it. Files outside the project directory, su
 
 ```sh
 zig build test
+zig build test-examples test-browser   # these need Chrome
+zig build test-js                      # also needs `npm ci` in the directories of tests/js
 ```

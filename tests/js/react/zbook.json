@@ -1,0 +1,5 @@
+{
+  "stories": "src",
+  "framework": "react",
+  "project": ".storybook/preview.tsx"
+}

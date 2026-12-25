@@ -84,11 +84,12 @@ fn dev(init: std.process.Init, args: []const [:0]const u8) !void {
     }
     // Asked before anything is written: the port also names this zbook's own directory.
     if (server.isTaken(init.io, port)) portInUse(port);
-    const store = try std.fmt.allocPrint(init.arena.allocator(), ".zig-cache/zbook/{d}", .{port});
+    const work = openProject(init, fail);
+    const store = try std.fmt.allocPrint(init.arena.allocator(), "{s}/{d}", .{ work.home(), port });
     std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
     var workshop: Workshop = .{ .gpa = init.gpa, .io = init.io, .store = store };
 
-    var watcher: Watcher = .{ .gpa = init.gpa, .io = init.io, .workshop = &workshop };
+    var watcher: Watcher = .{ .gpa = init.gpa, .io = init.io, .project = work, .workshop = &workshop };
     try watcher.init();
     const thread = try std.Thread.spawn(.{}, Watcher.run, .{&watcher});
     thread.detach();
@@ -111,14 +112,45 @@ fn build(init: std.process.Init, args: []const [:0]const u8) !void {
             options.out = if (i < args.len) args[i] else fail("--out needs a path.", .{});
         } else fail("zbook build does not know \"{s}\".", .{args[i]});
     }
-    buildStep(init, "zbook-stories", "The stories did not build.");
-    if (options.interactive) buildStep(init, "zbook-wasm", "The stories did not build for WebAssembly, which controls and search on a static site need. To leave those out, use --no-wasm.");
-    const count = exporting.run(init.gpa, init.io, options) catch |e| switch (e) {
-        error.NotOurs => fail("\"{s}\" has files that zbook did not write, so nothing was changed. Choose another directory with --out.", .{options.out}),
+    const work = openProject(init, fail);
+    var token: [4]u8 = undefined;
+    init.io.random(&token);
+    const store = try std.fmt.allocPrint(init.arena.allocator(), "{s}/build-{x}", .{ work.home(), token });
+    const written = writeSite(init, work, store, &options);
+    // Leaving the process skips what is deferred.
+    std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
+    const count = written catch |e| switch (e) {
         error.Failed => std.process.exit(1),
         else => return e,
     };
     std.debug.print("Wrote {d} {s} to {s}.\n", .{ count, if (count == 1) "story" else "stories", options.out });
+}
+
+/// Says what went wrong before it returns `error.Failed`.
+fn writeSite(init: std.process.Init, work: project.Project, store: []const u8, options: *exporting.Options) !usize {
+    std.debug.print("Building the stories...\n", .{});
+    var workshop: Workshop = .{ .gpa = init.gpa, .io = init.io, .store = store };
+    defer workshop.deinit();
+    switch (work.build(store, .production) catch |e| return complain("The stories did not build. {t}", .{e})) {
+        .built => |program| try workshop.load(program),
+        .failed => |messages| return complain("{s}\nThe stories did not build.", .{messages}),
+    }
+    // Only Zig stories can answer inside a browser.
+    if (work.language != .zig) options.interactive = false;
+    if (options.interactive) {
+        std.debug.print("Building them for WebAssembly...\n", .{});
+        if (work.buildStep("zbook-wasm") catch |e| return complain("The stories did not build for WebAssembly. {t}", .{e})) |messages|
+            return complain("{s}\nThe stories did not build for WebAssembly, which controls and search on a static site need. To leave those out, use --no-wasm.", .{messages});
+    }
+    return exporting.run(init.gpa, init.io, &workshop, options.*) catch |e| switch (e) {
+        error.NotOurs => complain("\"{s}\" has files that zbook did not write, so nothing was changed. Choose another directory with --out.", .{options.out}),
+        else => e,
+    };
+}
+
+fn complain(comptime message: []const u8, args: anytype) error{Failed} {
+    std.debug.print(message ++ "\n", args);
+    return error.Failed;
 }
 
 /// Exits with 1 when a story fails, and with 2 when the stories could not be tested.
@@ -154,14 +186,20 @@ fn check(init: std.process.Init, args: []const [:0]const u8) !void {
     options.only = only.items;
     if (options.screenshots and !options.browser) unable("--screenshots needs a browser, which --no-browser leaves out.", .{});
     std.debug.print("Building the stories...\n", .{});
-    const built = project.build(init.gpa, init.io, "zbook-stories") catch |e| unable("The stories did not build. {t}", .{e});
-    if (built == .failed) unable("{s}\nThe stories did not build.", .{built.failed});
-
+    const work = openProject(init, unable);
     var token: [4]u8 = undefined;
     init.io.random(&token);
-    const store = try std.fmt.allocPrint(arena, ".zig-cache/zbook/test-{x}", .{token});
+    const store = try std.fmt.allocPrint(arena, "{s}/test-{x}", .{ work.home(), token });
+    options.review = try std.fmt.allocPrint(arena, "{s}/review", .{work.home()});
+    const built = switch (work.build(store, .development) catch |e| unable("The stories did not build. {t}", .{e})) {
+        .built => |program| program,
+        .failed => |messages| {
+            std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
+            unable("{s}\nThe stories did not build.", .{messages});
+        },
+    };
     var workshop: Workshop = .{ .gpa = init.gpa, .io = init.io, .store = store, .quiet = true };
-    workshop.load(project.stories_program) catch |e| unable("The stories could not be loaded: {t}", .{e});
+    workshop.load(built) catch |e| unable("The stories could not be loaded: {t}", .{e});
     const report = checking.run(arena, init.io, &workshop, options);
     // The server still runs, so the stories stay loaded. The process is about to end.
     std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
@@ -198,10 +236,8 @@ fn unable(comptime fmt: []const u8, args: anytype) noreturn {
     std.process.exit(2);
 }
 
-fn buildStep(init: std.process.Init, step: []const u8, failure: []const u8) void {
-    std.debug.print("Building {s}...\n", .{step});
-    const result = project.build(init.gpa, init.io, step) catch |e| fail("{s} {t}", .{ failure, e });
-    if (result == .failed) fail("{s}\n{s}", .{ result.failed, failure });
+fn openProject(init: std.process.Init, comptime stop: fn (comptime []const u8, anytype) noreturn) project.Project {
+    return project.Project.open(init.gpa, init.io) catch |e| stop("This project cannot be read: {t}", .{e});
 }
 
 fn portInUse(port: u16) noreturn {
@@ -212,6 +248,7 @@ fn portInUse(port: u16) noreturn {
 const Watcher = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
+    project: project.Project,
     workshop: *Workshop,
     dir: std.Io.Dir = undefined,
     built: u64 = 0,
@@ -241,8 +278,8 @@ const Watcher = struct {
 
     fn rebuild(w: *Watcher) !void {
         std.debug.print("Building the stories...\n", .{});
-        switch (try project.build(w.gpa, w.io, "zbook-stories")) {
-            .built => try w.workshop.load(project.stories_program),
+        switch (try w.project.build(w.workshop.store, .development)) {
+            .built => |program| try w.workshop.load(program),
             .failed => |messages| {
                 defer w.gpa.free(messages);
                 try w.workshop.fail(messages);
