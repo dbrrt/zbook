@@ -1,4 +1,4 @@
-# Render protocol, version 3
+# Render protocol, version 4
 
 zbook does not run stories itself. It starts a **renderer**, a program that knows some stories, and
 talks to it over the renderer's standard input and output. `zbook.serve` is the renderer for Zig
@@ -14,7 +14,7 @@ Each message is an object with one field, which names the message.
 
 | Request | Answer |
 |---------|--------|
-| `{"hello":{"version":3}}` | `{"hello":{"version":3}}` |
+| `{"hello":{"version":4}}` | `{"hello":{"version":4}}` |
 | `{"list":{}}` | `{"index":{"stories":[{"id":"forms-button--primary","title":"Forms/Button","name":"Primary","args":[]}]}}` |
 | `{"render":{"id":"forms-button--primary","args":[]}}` | `{"rendered":{"html":"<button>Save</button>","refused":[]}}` |
 
@@ -82,6 +82,21 @@ An argument can also have `written`, its type and default as its source has them
 `{"type":"?u8","default":"null"}`.
 
 The index can have `pages`, Markdown files as `{"path":"src/index.md","text":"# Welcome"}`.
+
+## Steps
+
+A story can have `steps`, a list of what to do with it in a browser and what should happen then:
+
+```json
+[{"fill":{"in":{"label":"Email"},"text":"ada@example.com"}},
+ {"click":{"role":{"type":"button","name":"Send"}}},
+ {"press":"Escape"},
+ {"expect":{"element":{"css":".menu"},"is":{"hidden":{}}}}]
+```
+
+An element is given by `role`, `label`, `text`, or `css`. It can be expected to be `visible`, `hidden`, `focused`,
+`disabled`, `enabled`, `checked`, or `unchecked`, each with `{}`, or to have the given `text`, `contains`, or
+`value`, or `attribute`, as `{"name":"open","value":""}`.
 
 ## Head, assets, and brand
 

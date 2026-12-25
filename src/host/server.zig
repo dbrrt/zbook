@@ -105,6 +105,22 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, answers: Site, port: u16) !void {
     try server.run();
 }
 
+/// Serves on a free port, which it returns, for as long as the process runs.
+pub fn start(gpa: std.mem.Allocator, io: std.Io, answers: Site) !u16 {
+    const kept = struct {
+        var server: bolt.Server = undefined;
+
+        fn serve() void {
+            server.run() catch {};
+        }
+    };
+    current = .{ .site = answers, .bodies = .{ .gpa = gpa, .io = io } };
+    kept.server = bolt.Server.init("127.0.0.1", 0, &handle, .{ .workers = 2 });
+    try kept.server.listen();
+    (try std.Thread.spawn(.{}, kept.serve, .{})).detach();
+    return std.mem.bigToNative(u16, kept.server.bound_addr.port);
+}
+
 /// Bolt shares its port with any other program that allows it, such as a second zbook, and the two would
 /// then split the requests. Asking first avoids that.
 pub fn isTaken(io: std.Io, port: u16) bool {

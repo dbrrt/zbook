@@ -6,6 +6,7 @@ const protocol = zbook.protocol;
 pub const canvas = @import("canvas.zig");
 pub const manager = @import("manager.zig");
 pub const markdown = @import("markdown.zig");
+pub const steps = @import("steps.zig");
 pub const view = @import("view.zig");
 pub const format = @import("format.zig");
 pub const wasm = @import("wasm.zig");
@@ -95,6 +96,8 @@ pub const files = .{
     .{ "static.js", "text/javascript" },
     .{ "measure.js", "text/javascript" },
     .{ "actions.js", "text/javascript" },
+    .{ "roles.js", "text/javascript" },
+    .{ "steps.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };
 
@@ -299,6 +302,17 @@ const Preview = struct {
                 }
                 try h.out.writeAll("\"></script>");
             }
+            if (s.steps.len > 0) {
+                try manager.script(&h, p.links, "roles.js");
+                var json: [256]u8 = undefined;
+                var escaping: Escaping = .init(h.out, &json);
+                try h.out.writeAll("<script defer src=\"");
+                try zbook.escape(h.out, p.links.root);
+                try h.out.writeAll("_zbook/steps.js\" data-steps=\"");
+                try std.json.Stringify.value(s.steps, .{}, &escaping.writer);
+                try escaping.writer.flush();
+                try h.out.writeAll("\"></script>");
+            }
         }
         try h.close("head");
         try h.open("body", .{});
@@ -327,6 +341,29 @@ const Preview = struct {
     }
 };
 
+/// Writes what it is given as text of an attribute.
+const Escaping = struct {
+    out: *std.Io.Writer,
+    writer: std.Io.Writer,
+
+    fn init(out: *std.Io.Writer, buffer: []u8) Escaping {
+        return .{ .out = out, .writer = .{ .buffer = buffer, .vtable = &.{ .drain = drain } } };
+    }
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        const e: *Escaping = @alignCast(@fieldParentPtr("writer", w));
+        try zbook.escape(e.out, w.buffered());
+        w.end = 0;
+        var written: usize = 0;
+        for (data[0 .. data.len - 1]) |part| {
+            try zbook.escape(e.out, part);
+            written += part.len;
+        }
+        for (0..splat) |_| try zbook.escape(e.out, data[data.len - 1]);
+        return written + data[data.len - 1].len * splat;
+    }
+};
+
 fn plain(status: u16, body: []const u8) Reply {
     return .{ .status = status, .content_type = "text/plain; charset=utf-8", .body = body };
 }
@@ -336,6 +373,7 @@ test {
     _ = format;
     _ = manager;
     _ = markdown;
+    _ = steps;
     _ = view;
     _ = @import("search.zig");
 }

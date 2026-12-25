@@ -159,6 +159,25 @@ zbook replaces the whole output directory, but only one that it wrote or that is
 `zbook test --update` stores the first copies, and later what you meant to change. Commit the copies. To test some
 stories only, give a part of their ids: `zbook test forms-button`.
 
+A story can have steps. `zbook test` does them in Chrome or Chromium, without a window, and the Steps panel does
+them in front of you:
+
+```zig
+const button: zbook.Element = .{ .role = .{ .type = "button", .name = "Account" } };
+
+pub const opens: zbook.Story(Args) = .{ .args = .{}, .steps = &.{
+    .{ .click = button },
+    .{ .expect = .{ .element = .{ .css = "#menu" }, .is = .visible } },
+} };
+```
+
+Elements are found by `role`, `label`, `text`, or `css`, and exactly one visible element has to match. There are also
+the steps `fill` and `press`. Each step is tried for two seconds. A page whose script throws an error fails as well.
+The events come from a script, so the browser does not add its own reaction to a key: `press` "Tab" does not move the
+focus.
+
+zbook looks for Chrome in the usual places, or uses the one that `CHROME` names. `--no-browser` leaves the steps out.
+
 The exit code is 1 when a story fails and 2 when nothing could be tested, as when the stories do not build.
 
 ### Safety

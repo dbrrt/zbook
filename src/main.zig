@@ -2,7 +2,6 @@ const std = @import("std");
 const zbook = @import("zbook");
 const Workshop = @import("host/Workshop.zig");
 const checking = @import("host/check.zig");
-const Renderer = @import("host/Renderer.zig");
 const exporting = @import("host/export.zig");
 const project = @import("host/project.zig");
 const server = @import("host/server.zig");
@@ -18,10 +17,12 @@ const usage =
     \\  build              Write the stories as a website for any static host
     \\      --out <path>     Default: zbook-site
     \\      --no-wasm        Leave out controls and search, which need WebAssembly
-    \\  test [part of id]  Compare the HTML of the stories with stored copies
+    \\  test [part of id]  Compare the HTML of the stories with stored copies, and do their steps
+    \\                       in Chrome
     \\      --update         Store what has changed
     \\      --snapshots <path>
     \\                       Where the copies are. Default: snapshots
+    \\      --no-browser     Leave out the steps
     \\  help               Show this text
     \\
 ;
@@ -124,6 +125,8 @@ fn check(init: std.process.Init, args: []const [:0]const u8) !void {
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--update")) {
             options.update = true;
+        } else if (std.mem.eql(u8, args[i], "--no-browser")) {
+            options.browser = false;
         } else if (std.mem.eql(u8, args[i], "--snapshots")) {
             i += 1;
             options.snapshots = if (i < args.len) args[i] else unable("--snapshots needs a path.", .{});
@@ -136,20 +139,25 @@ fn check(init: std.process.Init, args: []const [:0]const u8) !void {
     const built = project.build(init.gpa, init.io, "zbook-stories") catch |e| unable("The stories did not build. {t}", .{e});
     if (built == .failed) unable("{s}\nThe stories did not build.", .{built.failed});
 
-    var renderer: Renderer = .{ .io = init.io, .argv = &.{project.stories_program}, .echo = false };
-    const report = checking.run(arena, init.io, &renderer, options) catch |e| unable("The stories could not be tested: {t}", .{e});
-    renderer.deinit();
-    const results = switch (report) {
+    var token: [4]u8 = undefined;
+    init.io.random(&token);
+    const store = try std.fmt.allocPrint(arena, ".zig-cache/zbook/test-{x}", .{token});
+    var workshop: Workshop = .{ .gpa = init.gpa, .io = init.io, .store = store, .quiet = true };
+    workshop.load(project.stories_program) catch |e| unable("The stories could not be loaded: {t}", .{e});
+    const report = checking.run(arena, init.io, &workshop, options);
+    // The server still runs, so the stories stay loaded. The process is about to end.
+    std.Io.Dir.cwd().deleteTree(init.io, store) catch {};
+    const results = switch (report catch |e| unable("The stories could not be tested: {t}", .{e})) {
         .results => |results| results,
         .problem => |problem| unable("{s}", .{problem}),
     };
-    var counts = [_]usize{0} ** 3;
+    var counts = [_]usize{0} ** 4;
     for (results) |r| {
         counts[@intFromEnum(r.state)] += 1;
-        if (r.state != .passed) std.debug.print("\n{s} {s}\n{s}\n", .{ if (r.state == .failed) "FAILED " else "UPDATED", r.story, std.mem.trimEnd(u8, r.message, "\n") });
+        if (r.state == .failed or r.state == .updated) std.debug.print("\n{s} {s} ({t})\n{s}\n", .{ if (r.state == .failed) "FAILED " else "UPDATED", r.story, r.check, std.mem.trimEnd(u8, r.message, "\n") });
     }
-    std.debug.print("\n{d} passed, {d} updated, {d} failed.\n", .{ counts[0], counts[1], counts[2] });
-    if (counts[2] > 0) std.process.exit(1);
+    std.debug.print("\n{d} passed, {d} updated, {d} skipped, {d} failed.\n", .{ counts[0], counts[1], counts[2], counts[3] });
+    std.process.exit(if (counts[3] > 0) 1 else 0);
 }
 
 fn unable(comptime fmt: []const u8, args: anytype) noreturn {

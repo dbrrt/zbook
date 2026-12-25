@@ -168,7 +168,7 @@ pub fn build(b: *std.Build) void {
     host_tests.addOptions("test_options", test_options);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "host", .root_module = host_tests })).step);
 
-    const examples = b.step("test-examples", "Check the examples, with Node where it is installed");
+    const examples = b.step("test-examples", "Check the examples, with Node and Chrome where they are installed");
     const out = b.addRunArtifact(host);
     out.setCwd(b.path("examples"));
     out.addArgs(&.{ "build", "--out" });
@@ -178,6 +178,12 @@ pub fn build(b: *std.Build) void {
     const compared = b.addRunArtifact(host);
     compared.setCwd(b.path("examples"));
     compared.addArg("test");
+    const has_chrome = b.graph.environ_map.contains("CHROME") or
+        if (b.findProgram(&.{ "google-chrome", "google-chrome-stable", "chromium", "chromium-browser" }, &.{})) |_| true else |_| false;
+    if (!has_chrome) {
+        compared.addArg("--no-browser");
+        examples.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: the steps of the examples need Chrome." }).step);
+    }
     compared.has_side_effects = true;
     // Both build the examples.
     compared.step.dependOn(&out.step);

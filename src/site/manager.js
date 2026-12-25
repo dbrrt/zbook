@@ -68,6 +68,7 @@
       show(next);
       swap(next, "#view");
       swap(next, "[data-panel=source]");
+      swap(next, "[data-panel=steps]");
     }, () => {});
   });
 
@@ -81,6 +82,7 @@
     history.replaceState(null, "", address);
     show(next);
     swap(next, "#view > header");
+    swap(next, "[data-panel=steps]");
     const { scrollX, scrollY } = frame.contentWindow;
     frame.addEventListener("load", () => frame.contentWindow.scrollTo(scrollX, scrollY), { once: true });
     for (const name of ["width", "height"]) {
@@ -164,6 +166,30 @@
     if (atEnd) log.scrollTop = log.scrollHeight;
   });
   document.addEventListener("click", ({ target }) => target.id === "clear-log" && clear());
+
+  document.addEventListener("click", async ({ target }) => {
+    if (target.id !== "run-steps") return;
+    const result = document.querySelector("#steps-result");
+    const items = [...document.querySelectorAll("#steps li")];
+    for (const item of items) delete item.dataset.state;
+    result.textContent = "Running";
+    target.disabled = true;
+    try {
+      // Steps start with the story as it first is.
+      const frame = document.querySelector("#preview");
+      await new Promise((ready) => {
+        frame.addEventListener("load", ready, { once: true });
+        frame.contentWindow.location.reload();
+      });
+      const run = frame.contentWindow.zbookSteps;
+      if (!run) throw new Error("The story did not render.");
+      const failed = await run((i, state) => (items[i].dataset.state = state));
+      result.textContent = failed ? `Step ${failed.step + 1} failed: ${failed.reason}` : "Passed";
+    } catch (error) {
+      result.textContent = error.message;
+    }
+    target.disabled = false;
+  });
 
   // The open panel, the look, and the layout outlast the page.
   const remember = (name, value) => (value ? localStorage.setItem(name, value) : localStorage.removeItem(name));

@@ -4,6 +4,7 @@ const zbook = @import("zbook");
 const Html = zbook.Html;
 const canvas = @import("canvas.zig");
 const markdown = @import("markdown.zig");
+const steps = @import("steps.zig");
 const search = @import("search.zig");
 const View = @import("view.zig").View;
 const protocol = zbook.protocol;
@@ -343,7 +344,7 @@ fn docs(h: *Html, page: Page, first: StoryInfo) Error!void {
     try h.close("article");
 }
 
-const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "source", "Source" }, .{ "html", "HTML" } };
+const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "steps", "Steps" }, .{ "source", "Source" }, .{ "html", "HTML" } };
 
 /// Works without a script: the chosen radio button decides which panel the stylesheet shows.
 fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
@@ -377,6 +378,25 @@ fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
     try h.close("p");
     try h.open("ol", .{ .id = "log", .role = "log", .tabindex = 0, .@"aria-label" = "Actions" });
     try h.close("ol");
+    try h.close("div");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "steps" });
+    if (s.steps.len == 0) try h.element("p", .{ .class = "note" }, "This story has no steps.") else {
+        try h.open("p", .{ .class = "note" });
+        try h.element("button", .{ .type = "button", .id = "run-steps" }, "Run");
+        try h.text(" ");
+        try h.element("span", .{ .role = "status", .id = "steps-result" }, "");
+        try h.close("p");
+        try h.open("ol", .{ .id = "steps" });
+        for (s.steps) |step| {
+            try h.open("li", .{});
+            var words: std.Io.Writer.Allocating = .init(page.arena);
+            try steps.write(&words.writer, step);
+            try h.text(words.written());
+            try h.close("li");
+        }
+        try h.close("ol");
+    }
     try h.close("div");
 
     try h.open("div", .{ .class = "panel", .@"data-panel" = "source" });

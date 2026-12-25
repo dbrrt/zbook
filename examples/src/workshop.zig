@@ -7,6 +7,8 @@ pub const decorators: []const zbook.Decorator = &.{page};
 
 pub fn head(h: *zbook.Html) !void {
     try h.open("link", .{ .rel = "stylesheet", .href = "/assets/app.css" });
+    try h.open("script", .{ .src = "/assets/app.js", .@"defer" = true });
+    try h.close("script");
 }
 
 fn page(h: *zbook.Html, scene: zbook.Scene) !void {

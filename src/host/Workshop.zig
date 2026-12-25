@@ -11,6 +11,8 @@ io: std.Io,
 /// A directory for zbook alone. It holds the programs in use, since the next build overwrites the
 /// place they came from.
 store: []const u8,
+/// Leaves out what the stories write to standard error, except in reports of a problem.
+quiet: bool = false,
 mutex: std.Io.Mutex = .init,
 current: ?*Build = null,
 /// Why the newest sources are not what is being shown.
@@ -60,7 +62,7 @@ pub fn fail(w: *Workshop, problem: []const u8) error{OutOfMemory}!void {
 /// Starts `program` and switches to it. If it does not work, this is the same as `fail`.
 pub fn load(w: *Workshop, program: []const u8) !void {
     const new = try w.gpa.create(Build);
-    new.* = .{ .state = .init(w.gpa), .renderer = undefined };
+    new.* = .{ .state = .init(w.gpa), .renderer = .{ .io = w.io, .argv = &.{} } };
     var unused = true;
     defer if (unused) w.destroy(new);
     const arena = new.state.allocator();
@@ -68,7 +70,7 @@ pub fn load(w: *Workshop, program: []const u8) !void {
     w.loads += 1;
     const cwd = std.Io.Dir.cwd();
     const copy = try std.fmt.allocPrint(arena, "{s}/stories-{d}", .{ w.store, w.loads });
-    new.renderer = .{ .io = w.io, .argv = try arena.dupe([]const u8, &.{copy}) };
+    new.renderer = .{ .io = w.io, .argv = try arena.dupe([]const u8, &.{copy}), .echo = new.renderer.echo and !w.quiet };
     try cwd.createDirPath(w.io, w.store);
     cwd.copyFile(program, cwd, copy, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
 

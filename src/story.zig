@@ -69,6 +69,8 @@ pub fn Story(comptime Args: type) type {
         tags: []const []const u8 = &.{},
         /// Replaces the file's.
         actions: ?[]const []const u8 = null,
+        /// Done in order by `zbook test` in a browser, and by the Steps panel.
+        steps: []const protocol.Step = &.{},
     };
 }
 
@@ -79,6 +81,7 @@ pub const Entry = struct {
     name: []const u8,
     tags: []const []const u8,
     actions: []const []const u8,
+    steps: []const protocol.Step,
     origin: protocol.Origin,
     canvas: []const protocol.Setting,
     args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
@@ -138,6 +141,7 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .name = value.name orelse words(decl.name),
             .tags = checkedTags(meta.tags ++ value.tags),
             .actions = value.actions orelse meta.actions,
+            .steps = value.steps,
             .origin = .{ .file = @typeName(File), .declaration = decl.name, .args = @typeName(@TypeOf(value.args)) },
             .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {

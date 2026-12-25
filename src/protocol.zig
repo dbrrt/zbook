@@ -5,7 +5,7 @@
 //! `hello`. See docs/protocol.md.
 const std = @import("std");
 
-pub const version: u32 = 3;
+pub const version: u32 = 4;
 pub const max_frame = 16 * 1024 * 1024;
 
 pub const Request = union(enum) {
@@ -58,6 +58,8 @@ pub const StoryInfo = struct {
     canvas: []const Setting = &.{},
     /// Browser events to log.
     actions: []const []const u8 = &.{ "click", "input", "submit" },
+    /// What to do with it, and what should happen.
+    steps: []const Step = &.{},
     /// What the component is for, and what this story shows.
     about: []const u8 = "",
     description: []const u8 = "",
@@ -91,6 +93,45 @@ pub const Arg = struct {
 
 /// A choice that applies to every story, such as a theme. The first option is the default.
 pub const Global = struct { name: []const u8, options: []const []const u8 };
+
+/// Something a person would do with a story, or see.
+pub const Step = union(enum) {
+    click: Element,
+    /// Replaces what is in a text field, or chooses an option of a select.
+    fill: struct { in: Element, text: []const u8 },
+    /// Tells the element that has the focus about a key, such as "Escape". The page's scripts see it, but the
+    /// browser does nothing by itself: Tab does not move the focus.
+    press: []const u8,
+    expect: struct { element: Element, is: State },
+};
+
+/// Which element is meant. Exactly one visible element has to match.
+pub const Element = union(enum) {
+    /// Its role and name, as a screen reader says them.
+    role: struct { type: []const u8, name: ?[]const u8 = null },
+    /// A field, by its label.
+    label: []const u8,
+    /// Its whole text.
+    text: []const u8,
+    /// A CSS selector, for what has no name.
+    css: []const u8,
+};
+
+pub const State = union(enum) {
+    visible,
+    /// Also when it does not exist.
+    hidden,
+    focused,
+    disabled,
+    enabled,
+    checked,
+    unchecked,
+    text: []const u8,
+    contains: []const u8,
+    value: []const u8,
+    /// Without a value, the element must not have the attribute.
+    attribute: struct { name: []const u8, value: ?[]const u8 = null },
+};
 
 pub const Setting = struct { name: []const u8, value: ?[]const u8 };
 

@@ -89,6 +89,7 @@ pub fn respond(arena: std.mem.Allocator, book: Stories, request: protocol.Reques
                 .canvas = entry.canvas,
                 .tags = entry.tags,
                 .actions = entry.actions,
+                .steps = entry.steps,
                 .origin = entry.origin,
             };
             var head: std.Io.Writer.Allocating = .init(arena);
