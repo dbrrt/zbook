@@ -63,6 +63,11 @@
     swap(next, "#view > header");
     const { scrollX, scrollY } = frame.contentWindow;
     frame.addEventListener("load", () => frame.contentWindow.scrollTo(scrollX, scrollY), { once: true });
+    for (const name of ["width", "height"]) {
+      const value = next.querySelector("iframe").getAttribute(name);
+      if (value) frame.setAttribute(name, value);
+      else frame.removeAttribute(name);
+    }
     frame.contentWindow.location.replace(next.querySelector("iframe").getAttribute("src"));
   };
 

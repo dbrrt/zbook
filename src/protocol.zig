@@ -37,6 +37,8 @@ pub const StoryInfo = struct {
     title: []const u8,
     name: []const u8,
     args: []const Arg = &.{},
+    /// How to present it: `size`, such as "390x844", and `background`: "light", "dark", or "checkered".
+    canvas: []const Setting = &.{},
 };
 
 /// One argument of a story, with the value the story gives it.

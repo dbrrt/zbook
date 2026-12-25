@@ -99,6 +99,16 @@ pub fn head(h: *zbook.Html) !void {
 
 Hidden files, and links that lead out of the directory, are not served.
 
+### Size and background
+
+The toolbar sets the preview's size, background, and zoom, and can outline or measure elements. Your choice
+stays as you move between stories. A file or a story can start with its own:
+
+```zig
+pub const meta: zbook.Meta = .{ .title = "Navigation/Tab bar", .canvas = .{ .size = .{ .width = 390, .height = 844 } } };
+pub const night: Story = .{ .args = .{}, .canvas = .{ .background = .dark } };
+```
+
 ### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as

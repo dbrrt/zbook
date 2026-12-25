@@ -64,6 +64,7 @@ fn respond(arena: std.mem.Allocator, stories: Stories, request: protocol.Request
                 .title = entry.title,
                 .name = entry.name,
                 .args = try entry.args(arena),
+                .canvas = entry.canvas,
             };
             var head: std.Io.Writer.Allocating = .init(arena);
             var h: Html = .init(&head.writer);

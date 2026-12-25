@@ -38,6 +38,12 @@ dotted name, such as `author.name`.
 the story's own value for anything it cannot use, and says so in `refused`, as
 `{"name":"size","reason":"expected one of: small, large"}`.
 
+## Canvas
+
+A story can have `canvas`, which sets how zbook first shows it:
+`[{"name":"size","value":"390x844"},{"name":"background","value":"dark"}]`. Backgrounds are `light`, `dark`,
+and `checkered`.
+
 ## Globals
 
 The index can also have `globals`, choices that apply to every story:

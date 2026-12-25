@@ -1,13 +1,21 @@
 //! What a URL says about how to show a story: `arg.<name>=<value>` changes an argument, and
-//! `null.<name>` empties an optional one. `global.<name>=<option>` applies to every story.
+//! `null.<name>` empties an optional one. `global.<name>=<option>` applies to every story, and
+//! `view.<tool>=<option>` to how it is shown.
 const std = @import("std");
 const protocol = @import("zbook").protocol;
+const canvas = @import("canvas.zig");
 const Setting = protocol.Setting;
 
 pub const View = struct {
     /// Each name appears once.
     args: []const Setting = &.{},
     globals: []const Setting = &.{},
+    /// Only tools that exist, with values they accept.
+    tools: []const Setting = &.{},
+
+    pub fn tool(v: View, name: []const u8) ?[]const u8 {
+        return if (find(v.tools, name)) |t| t.value else null;
+    }
 
     pub fn global(v: View, name: []const u8) ?[]const u8 {
         return if (find(v.globals, name)) |g| g.value else null;
@@ -21,9 +29,14 @@ pub const View = struct {
     pub fn parse(arena: std.mem.Allocator, query: []const u8) error{OutOfMemory}!View {
         var args: std.ArrayList(Setting) = .empty;
         var globals: std.ArrayList(Setting) = .empty;
+        var tools: std.ArrayList(Setting) = .empty;
         // A form sends an emptied argument's text as well. Emptying it wins, wherever it stands.
-        for ([_][]const u8{ "arg.", "null.", "global." }) |prefix| {
-            const list = if (prefix[0] == 'g') &globals else &args;
+        for ([_][]const u8{ "arg.", "null.", "global.", "view." }) |prefix| {
+            const list = switch (prefix[0]) {
+                'g' => &globals,
+                'v' => &tools,
+                else => &args,
+            };
             var pairs = std.mem.tokenizeScalar(u8, query, '&');
             while (pairs.next()) |item| {
                 const equals = std.mem.indexOfScalar(u8, item, '=') orelse item.len;
@@ -36,7 +49,13 @@ pub const View = struct {
                 } else try list.append(arena, .{ .name = name, .value = value });
             }
         }
-        return .{ .args = args.items, .globals = globals.items };
+        return .{ .args = args.items, .globals = globals.items, .tools = try usable(arena, tools.items) };
+    }
+
+    fn usable(arena: std.mem.Allocator, asked: []const Setting) error{OutOfMemory}![]const Setting {
+        var tools: std.ArrayList(Setting) = .empty;
+        for (canvas.tools) |t| if (find(asked, t.name)) |a| if (canvas.accepts(t, a.value.?)) try tools.append(arena, a);
+        return tools.items;
     }
 
     /// Leaves out what is the same as the story's own arguments and the globals' defaults, and puts the
@@ -60,7 +79,11 @@ pub const View = struct {
                 if (std.mem.eql(u8, k.name, g.name)) break;
             } else try globals.append(arena, g);
         }
-        return .{ .args = args.items, .globals = globals.items };
+        var tools: std.ArrayList(Setting) = .empty;
+        for (canvas.tools) |t| if (v.tool(t.name)) |value| {
+            if (!std.mem.eql(u8, value, canvas.default(t, story.canvas))) try tools.append(arena, .{ .name = t.name, .value = value });
+        };
+        return .{ .args = args.items, .globals = globals.items, .tools = tools.items };
     }
 
     /// The part that moves along to other stories.
@@ -69,7 +92,7 @@ pub const View = struct {
         for (known) |k| if (v.global(k.name)) |value| {
             if (!std.mem.eql(u8, value, k.options[0])) try globals.append(arena, .{ .name = k.name, .value = value });
         };
-        return .{ .globals = globals.items };
+        return .{ .globals = globals.items, .tools = v.tools };
     }
 
     /// Writes the query string, with a leading "?" unless it is empty.
@@ -77,6 +100,7 @@ pub const View = struct {
         var separator: u8 = '?';
         for (v.args) |a| try pair(out, &separator, if (a.value == null) "null." else "arg.", a.name, a.value orelse "1");
         for (v.globals) |g| try pair(out, &separator, "global.", g.name, g.value orelse "");
+        for (v.tools) |t| try pair(out, &separator, "view.", t.name, t.value orelse "");
     }
 
     pub fn format(v: View, out: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -115,7 +139,7 @@ fn encode(out: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
 
 const testing = std.testing;
 
-const sample: protocol.StoryInfo = .{ .id = "a--b", .title = "A", .name = "B", .args = &.{
+const sample: protocol.StoryInfo = .{ .canvas = &.{.{ .name = "size", .value = "390x844" }}, .id = "a--b", .title = "A", .name = "B", .args = &.{
     .{ .name = "label", .type = .text, .value = "Save" },
     .{ .name = "on", .type = .boolean, .value = "false" },
     .{ .name = "sub", .type = .text, .value = null, .optional = true },
@@ -139,6 +163,9 @@ test "a form becomes the shortest link, which reads back the same" {
         .{ "arg.gone=x&utm=1&arg.on", "?arg.on=&arg.gone=x" },
         .{ "global.locale=en&global.theme=dark&arg.on=true", "?arg.on=true&global.theme=dark" },
         .{ "global.gone=x&global.locale=fr", "?global.locale=fr&global.gone=x" },
+        .{ "view.size=390x844&view.zoom=100&view.background=dark&view.nope=1", "?view.background=dark" },
+        .{ "view.zoom=50&view.size=full", "?view.size=full&view.zoom=50" },
+        .{ "view.size=500x600&view.zoom=51", "?view.size=500x600" },
         .{ "arg.label=\u{e9}", "?arg.label=%C3%A9" },
     };
     for (cases) |case| {

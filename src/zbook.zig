@@ -4,6 +4,7 @@ const html = @import("html.zig");
 
 pub const Meta = story.Meta;
 pub const Story = story.Story;
+pub const Canvas = story.Canvas;
 pub const Decorator = story.Decorator;
 pub const Scene = story.Scene;
 pub const Global = story.Global;

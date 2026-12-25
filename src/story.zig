@@ -10,6 +10,14 @@ pub const Meta = struct {
     title: []const u8,
     /// Wrapped around every story in the file, inside the project's.
     decorators: []const Decorator = &.{},
+    canvas: Canvas = .{},
+};
+
+/// How zbook first shows a story. The toolbar can change it. A story's own settings replace its file's.
+pub const Canvas = struct {
+    /// In CSS pixels.
+    size: ?struct { width: u16, height: u16 } = null,
+    background: ?enum { light, dark, checkered } = null,
 };
 
 /// Writes something around a story: `try h.open(...); try scene.story(h); try h.close(...);`. The first
@@ -52,6 +60,7 @@ pub fn Story(comptime Args: type) type {
         render: ?*const fn (*Html, Args) anyerror!void = null,
         /// Wrapped around this story only, inside the file's.
         decorators: []const Decorator = &.{},
+        canvas: Canvas = .{},
     };
 }
 
@@ -60,6 +69,7 @@ pub const Entry = struct {
     id: []const u8,
     title: []const u8,
     name: []const u8,
+    canvas: []const protocol.Setting,
     args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
     render: *const fn (*Html, Changes) anyerror!void,
 };
@@ -115,6 +125,7 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .id = component ++ "--" ++ own,
             .title = meta.title,
             .name = value.name orelse words(decl.name),
+            .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {
                 fn describe(arena: std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg {
                     return args_of.describe(arena, value.args);
@@ -125,6 +136,18 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
     }
     if (entries.len == 0) @compileError(@typeName(File) ++ ": no stories found; declare one as `pub const name: zbook.Story(Args) = .{ .args = .{} };`");
     return entries;
+}
+
+fn canvasSettings(comptime file: Canvas, comptime own: Canvas) []const protocol.Setting {
+    var list: []const protocol.Setting = &.{};
+    const size = if (own.size != null) own.size else file.size;
+    if (size) |s| {
+        if (s.width == 0 or s.height == 0) @compileError("a canvas needs a width and a height");
+        list = list ++ &[_]protocol.Setting{.{ .name = "size", .value = std.fmt.comptimePrint("{d}x{d}", .{ s.width, s.height }) }};
+    }
+    const background = if (own.background != null) own.background else file.background;
+    if (background) |b| list = list ++ &[_]protocol.Setting{.{ .name = "background", .value = @tagName(b) }};
+    return list;
 }
 
 fn isStory(comptime T: type) bool {
@@ -219,6 +242,14 @@ test "index lists public stories with stable ids" {
     try testing.expectEqualStrings("Very long", entries[1].name);
     try testing.expectEqualStrings("forms-date-picker--2nd", entries[2].id);
     try testing.expectEqualStrings("Second", entries[2].name);
+}
+
+test "a story's canvas replaces its file's, one setting at a time" {
+    const file: Canvas = .{ .size = .{ .width = 390, .height = 844 }, .background = .dark };
+    const both = comptime canvasSettings(file, .{ .background = .light });
+    try testing.expectEqualStrings("390x844", both[0].value.?);
+    try testing.expectEqualStrings("light", both[1].value.?);
+    try testing.expectEqual(0, (comptime canvasSettings(.{}, .{})).len);
 }
 
 test "a story renders with its args, or its own render function" {

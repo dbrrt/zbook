@@ -3,6 +3,7 @@ const std = @import("std");
 const zbook = @import("zbook");
 const StoryInfo = zbook.protocol.StoryInfo;
 const Html = zbook.Html;
+const canvas = @import("canvas.zig");
 const View = @import("view.zig").View;
 
 pub const Error = Html.Error || error{OutOfMemory};
@@ -60,15 +61,24 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.open("h1", .{});
             try h.print("{s} / {s}", .{ s.title, s.name });
             try h.close("h1");
-            for (page.globals, 0..) |g, i| try global(&h, page, g, i);
-            if (page.globals.len > 0) try h.element("button", .{ .form = "view" }, "Apply");
+            for (page.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
+            for (canvas.tools) |t| try choice(&h, page, "view", t, page.view.tool(t.name) orelse canvas.default(t, s.canvas));
+            try h.element("button", .{ .form = "view" }, "Apply");
             try h.open("a", .{ .href = preview, .target = "_blank" });
             try h.text("Open preview");
             try h.close("a");
             try h.close("header");
-            try h.open("iframe", .{ .title = "Preview", .src = preview });
+            const size = canvas.size(page.view.tool("size") orelse canvas.default(canvas.tools[0], s.canvas));
+            try h.open("div", .{ .class = "canvas" });
+            try h.open("iframe", .{
+                .title = "Preview",
+                .src = preview,
+                .width = if (size) |x| x.width else null,
+                .height = if (size) |x| x.height else null,
+            });
             try h.close("iframe");
-            if (s.args.len + page.globals.len > 0) try controls(&h, page, s);
+            try h.close("div");
+            try controls(&h, page, s);
         },
         .missing => try h.element("p", .{ .class = "empty" }, "There is no story with this link. It may have been renamed."),
         .empty => try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig."),
@@ -86,15 +96,16 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
 }
 
 /// A choice in the toolbar. It is part of the form that `controls` writes.
-fn global(h: *Html, page: Page, g: zbook.protocol.Global, i: usize) Error!void {
-    const chosen = page.view.global(g.name) orelse g.options[0];
-    try h.open("label", .{ .class = "global" });
+fn choice(h: *Html, page: Page, comptime kind: []const u8, g: zbook.protocol.Global, chosen: []const u8) Error!void {
+    const name = try std.fmt.allocPrint(page.arena, kind ++ ".{s}", .{g.name});
+    try h.open("label", .{ .class = "choice" });
     try h.text(g.name);
-    try h.open("select", .{
-        .id = try std.fmt.allocPrint(page.arena, "global-{d}", .{i}),
-        .name = try std.fmt.allocPrint(page.arena, "global.{s}", .{g.name}),
-        .form = "view",
-    });
+    try h.open("select", .{ .id = name, .name = name, .form = "view" });
+    const listed = for (g.options) |option| {
+        if (std.mem.eql(u8, option, chosen)) break true;
+    } else false;
+    // A size that only this story or this address uses.
+    if (!listed) try h.element("option", .{ .selected = true }, chosen);
     for (g.options) |option| try h.element("option", .{ .selected = std.mem.eql(u8, option, chosen) }, option);
     try h.close("select");
     try h.close("label");

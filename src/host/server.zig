@@ -4,6 +4,7 @@ const std = @import("std");
 const bolt = @import("bolt");
 const zbook = @import("zbook");
 const assets = @import("assets.zig");
+const canvas = @import("canvas.zig");
 const manager = @import("manager.zig");
 const Renderer = @import("Renderer.zig");
 const Workshop = @import("Workshop.zig");
@@ -39,6 +40,7 @@ pub const Site = struct {
             .{ "manager.css", "text/css" },
             .{ "notice.css", "text/css" },
             .{ "live.js", "text/javascript" },
+            .{ "measure.js", "text/javascript" },
             .{ "manager.js", "text/javascript" },
         }) |file| if (std.mem.eql(u8, path, "/_zbook/" ++ file[0]))
             return .{ .content_type = file[1] ++ "; charset=utf-8", .body = @embedFile(file[0]) };
@@ -97,6 +99,8 @@ pub const Site = struct {
                 .rendered => |rendered| {
                     page.html = rendered.html;
                     page.over_story = true;
+                    page.tools = view.tools;
+                    page.canvas = s.canvas;
                     var notices: std.ArrayList(Notice) = .empty;
                     if (stale) |n| try notices.append(arena, .{ .heading = n.heading, .text = "This is the last version that did.", .detail = n.detail });
                     if (rendered.refused.len > 0) try notices.append(arena, try refusals(arena, rendered.refused));
@@ -147,6 +151,8 @@ const Preview = struct {
     title: []const u8 = "zbook",
     revision: []const u8,
     head: []const u8 = "",
+    tools: []const zbook.protocol.Setting = &.{},
+    canvas: []const zbook.protocol.Setting = &.{},
     html: []const u8 = "",
     notices: []const Notice = &.{},
     /// Whether there is a story under the notices.
@@ -168,6 +174,7 @@ const Preview = struct {
         try h.element("title", .{}, p.title);
         try manager.liveScript(&h, p.revision);
         try h.markup(zbook.raw(p.head));
+        try canvas.write(&h, p.tools, p.canvas);
         try h.close("head");
         try h.open("body", .{});
         try h.markup(zbook.raw(p.html));
@@ -333,6 +340,10 @@ test "routes" {
     try testing.expect(std.mem.indexOf(u8, home_page.body, "/assets/") == null);
     try testing.expectEqual(200, (try site.respond(arena, .GET, "/assets/renderer.zig", "", local)).status);
     try testing.expectEqual(404, (try site.respond(arena, .GET, "/assets/../build.zig", "", local)).status);
+
+    const phone = try site.respond(arena, .GET, "/story/" ++ shown, "view.size=390x844&view.zoom=50", local);
+    try testing.expect(std.mem.indexOf(u8, phone.body, " width=\"390\" height=\"844\"") != null);
+    try testing.expect(std.mem.indexOf(u8, phone.body, "href=\"/story/misbehaving--fine?view.size=390x844&amp;view.zoom=50\"") != null);
 
     const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", "", local);
     try testing.expect(std.mem.indexOf(u8, panic.body, "the story panicked") != null);
