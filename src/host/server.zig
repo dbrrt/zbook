@@ -30,12 +30,21 @@ pub const Site = struct {
             return .{ .content_type = file.content_type, .body = file.body, .policy = asset_policy };
         };
         var none: u8 = 0;
-        return site.respond(arena, .{
+        const reply = try site.respond(arena, .{
             .book = if (now.build) |b| b.index else null,
             .problem = now.problem,
             .revision = try std.fmt.allocPrint(arena, "{x}-{d}", .{ s.session, now.revision }),
             .renderer = if (now.build) |b| rendererOf(&b.renderer) else .{ .context = &none, .render = cannotRender },
         }, path, query);
+        if (reply.status == 404) if (now.build) |b| if (b.index.public) |directory| {
+            // An address in a story can be relative. Storybook's previews are at the root, and people write for that.
+            const name = std.mem.cutPrefix(u8, path, "/preview/") orelse std.mem.cutPrefix(u8, path, "/") orelse return reply;
+            const file = try assets.read(arena, s.workshop.io, directory, name) orelse return reply;
+            // A service worker makes requests of its own, and scripts of the project may do that in a preview, too.
+            const is_script = std.mem.startsWith(u8, file.content_type, "text/javascript");
+            return .{ .content_type = file.content_type, .body = file.body, .policy = if (is_script) "" else asset_policy };
+        };
+        return reply;
     }
 };
 

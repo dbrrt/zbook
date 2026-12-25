@@ -123,6 +123,9 @@
     },
     hidden(element) {
       if (element.ariaHidden !== "true") return;
+      // An open dialog hides the page behind it and keeps the keyboard inside, often with guards that nobody hears.
+      const isOpen = (dialog) => dialog.checkVisibility({ visibilityProperty: true }) && !dialog.closest("[aria-hidden=true]");
+      if ([...document.querySelectorAll("dialog[open], [role=dialog], [role=alertdialog]")].some(isOpen)) return;
       const inside = [element, ...element.querySelectorAll("*")].find((one) => isFocusable(one) && one.tabIndex >= 0 && one.checkVisibility({ visibilityProperty: true }));
       if (inside) return `is hidden from screen readers, but the keyboard reaches ${inside === element ? "it" : describe(inside)}`;
     },

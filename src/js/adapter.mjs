@@ -3,12 +3,13 @@
 //
 //   adapter.mjs build <directory> <mode>   Bundles the stories into <directory>
 //   adapter.mjs serve <directory>          Answers zbook over standard input and output
+//   adapter.mjs migrate                    Writes zbook.json for a Storybook project
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { applyArgs, contextOf, describeArgs, globalsOf, load, projectOf, storiesOf } from "./csf.js";
+import { applyArgs, contextOf, describeArgs, globalsOf, idOf, load, projectOf, storiesOf, titleOf } from "./csf.js";
 
 const version = 4;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,7 +25,7 @@ const readSettings = () => {
   } catch (error) {
     throw new Mistake(`zbook.json: ${error.message}`);
   }
-  const known = ["stories", "project", "framework", "runtime", "assets", "brand", "head"];
+  const known = ["stories", "project", "framework", "runtime", "server", "assets", "public", "brand", "head"];
   for (const name of Object.keys(settings)) if (!known.includes(name)) throw new Mistake(`zbook.json: there is no setting "${name}". Known are: ${known.join(", ")}`);
   if (!settings.framework) {
     const { dependencies, devDependencies, peerDependencies } = existsSync("package.json") ? JSON.parse(readFileSync("package.json", "utf8")) : {};
@@ -123,18 +124,30 @@ const templateOf = (sfc, options, ssr) => {
   return `\n${code.replace(`export function ${name}`, `function ${name}`)}\ncomponent.${name} = ${name};`;
 };
 
-const files = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".mp3"];
+/** Project files import parts of Storybook's own interface, which zbook never shows. Some need a browser to load. */
+const nothing = {
+  name: "zbook-nothing",
+  setup(build) {
+    build.onResolve({ filter: /^@storybook\/(addon-docs|blocks)(\/|$)/ }, () => ({ path: "nothing", namespace: "zbook-nothing" }));
+    build.onLoad({ filter: /.*/, namespace: "zbook-nothing" }, () => ({ contents: "module.exports = new Proxy({}, { get: (_, name) => (name === \"__esModule\" ? true : () => null) });", loader: "js" }));
+  },
+};
+
+const files = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".cur", ".pdf", ".mp4", ".webm", ".mp3"];
 
 /** Bundles `entries` into `out` and gives the script and the style sheet that belong to each. */
 const bundle = async (side, mode, entries, out) => {
   const server = side === "server";
-  const define = { "process.env.NODE_ENV": JSON.stringify(mode), ...(server ? {} : { __VUE_OPTIONS_API__: "true", __VUE_PROD_DEVTOOLS__: "false", __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "true" }) };
+  // What Vite gives to a project. Other variables of the environment stay out of the scripts.
+  const shared = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(VITE|STORYBOOK)_/.test(name)));
+  const env = { ...shared, MODE: mode, DEV: mode === "development", PROD: mode === "production", SSR: server, BASE_URL: "/", STORYBOOK: "true" };
+  const define = { "import.meta.env": JSON.stringify(env), "process.env.NODE_ENV": JSON.stringify(mode), ...(server ? {} : { __VUE_OPTIONS_API__: "true", __VUE_PROD_DEVTOOLS__: "false", __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "true" }) };
   // Stories may write templates as strings, which this build of Vue compiles.
   const alias = server ? {} : { vue: "vue/dist/vue.esm-bundler.js" };
   if (globalThis.Bun) {
-    const plugins = [components(side, mode)];
+    const plugins = [nothing, components(side, mode)];
     if (!server && borrow("vue/compiler-sfc")) plugins.push({ name: "zbook-vue", setup: (build) => build.onResolve({ filter: /^vue$/ }, () => ({ path: createRequire(join(root, "package.json")).resolve(alias.vue) })) });
-    const result = await Bun.build({ entrypoints: entries, outdir: out, target: server ? "bun" : "browser", format: "esm", conditions: ["svelte", mode], splitting: !server, minify: mode === "production" && !server, sourcemap: server || mode === "development" ? "inline" : "none", define, publicPath: "/_client/", naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]", asset: "[name]-[hash].[ext]" }, loader: Object.fromEntries(files.map((ending) => [ending, "file"])), plugins, throw: false });
+    const result = await Bun.build({ entrypoints: entries, outdir: out, target: server ? "bun" : "browser", format: "esm", conditions: ["svelte", mode], splitting: !server, minify: mode === "production" && !server, sourcemap: server ? "inline" : mode === "development" ? "linked" : "none", define, publicPath: "/_client/", naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]", asset: "[name]-[hash].[ext]" }, loader: Object.fromEntries(files.map((ending) => [ending, "file"])), plugins, throw: false });
     if (!result.success) throw new Mistake(result.logs.map((log) => (log.position ? `${relative(root, log.position.file)}:${log.position.line}:${log.position.column}: error: ${log.message}\n  ${log.position.lineText}` : String(log.message))).join("\n"));
     const outputs = result.outputs.map((output) => relative(out, output.path));
     return entries.map((entry) => {
@@ -147,8 +160,8 @@ const bundle = async (side, mode, entries, out) => {
   const relativeAlias = side === "client" && existsSync(join(root, "node_modules/vue")) ? alias : {};
   const result = await esbuild
     .build({
-      entryPoints: entries, outdir: out, bundle: true, format: "esm", platform: server ? "node" : "browser", conditions: ["module", "svelte", mode], splitting: !server, minify: mode === "production" && !server, sourcemap: server || mode === "development" ? "inline" : false, define, alias: relativeAlias, publicPath: "/_client/", jsx: "automatic", jsxDev: false,
-      loader: Object.fromEntries([...files.map((ending) => [ending, "file"]), [".js", "jsx"]]), assetNames: "[name]-[hash]", entryNames: "[name]", metafile: true, logLevel: "silent", plugins: [components(side, mode)], absWorkingDir: root,
+      entryPoints: entries, outdir: out, bundle: true, format: "esm", platform: server ? "node" : "browser", conditions: ["module", "svelte", mode], mainFields: server ? ["module", "main"] : ["browser", "module", "main"], splitting: !server, minify: mode === "production" && !server, sourcemap: server ? "inline" : mode === "development" && "linked", define, alias: relativeAlias, publicPath: "/_client/", jsx: "automatic", jsxDev: false,
+      loader: Object.fromEntries([...files.map((ending) => [ending, "file"]), [".js", "jsx"]]), assetNames: "[name]-[hash]", entryNames: "[name]", metafile: true, logLevel: "silent", plugins: [nothing, components(side, mode)], absWorkingDir: root,
       banner: server ? { js: 'import { createRequire as zbookRequire } from "node:module"; const require = zbookRequire(import.meta.url);' } : {},
     })
     .catch((error) => {
@@ -180,7 +193,8 @@ const build = async (out, mode) => {
   const project = settings.project ? `import * as project from ${from(settings.project)};` : "const project = {};";
   const adapter = (name) => JSON.stringify(relative(entries, join(here, name)));
   const server_entry = join(entries, "server.mjs");
-  writeFileSync(server_entry, `${project}\n${stories.map(({ path }, i) => `import * as file${i} from ${from(path)};`).join("\n")}\nimport * as framework from ${adapter(settings.framework + ".server.js")};\nexport { project, framework };\nexport const files = [${stories.map((_, i) => `file${i}`).join(", ")}];\n`);
+  // Each file loads by itself, so that one that cannot leaves the others alone.
+  writeFileSync(server_entry, `${project}\nimport * as framework from ${adapter(settings.framework + ".server.js")};\nexport { project, framework };\nexport const files = [\n${stories.map(({ path }) => `  () => import(${from(path)}),`).join("\n")}\n];\n`);
   const client_entries = stories.map(({ path, inside }, i) => {
     const entry = join(entries, `stories-${i}.js`);
     writeFileSync(entry, `${project}\nimport * as file from ${from(path)};\nimport * as framework from ${adapter(settings.framework + ".client.js")};\nimport { start } from ${adapter("client.js")};\nstart(file, ${JSON.stringify(inside)}, project, framework);\n`);
@@ -235,8 +249,20 @@ const open = async (directory) => {
     const meta_at = text.search(/^(export default\b|const meta\b)/m);
     // The order of a module's exports is that of the alphabet. People expect that of the file.
     const place = (key) => text.search(new RegExp(`^export\\s+(?:const|let|var|function|async function)\\s+${key.replace(/\$/g, "\\$")}\\b`, "m"));
-    const found = storiesOf(modules[i], inside, project);
-    if (!modules[i].__namedExportsOrder) found.sort((a, b) => place(a.key) - place(b.key));
+    let loaded;
+    let found;
+    try {
+      loaded = await modules[i]();
+      found = storiesOf(loaded, inside, project);
+    } catch (error) {
+      // It takes the place of the stories that nobody knows.
+      const title = titleOf(inside);
+      const id = idOf(title, "could-not-load");
+      stories.set(id, { problem: trace(error), path });
+      infos.push({ id, title, name: "Could not load", tags: [], args: [], source: { path, line: 1, code: text } });
+      continue;
+    }
+    if (!loaded.__namedExportsOrder) found.sort((a, b) => place(a.key) - place(b.key));
     for (const story of found) {
       if (stories.has(story.id)) throw new Mistake(`duplicate story id "${story.id}": used in ${stories.get(story.id).path} and ${path}`);
       stories.set(story.id, { story, path, client: manifest.clients[i] });
@@ -255,6 +281,7 @@ const open = async (directory) => {
     globals: globalsOf(project),
     head: settings.head ? readFileSync(settings.head, "utf8") : "",
     assets: settings.assets ?? null,
+    public: settings.public ?? null,
     bundles: manifest.clients.length ? join(directory, "client") : null,
     brand: settings.brand ?? {},
     pages: manifest.pages.map((path) => ({ path, text: readFileSync(path, "utf8") })),
@@ -262,6 +289,7 @@ const open = async (directory) => {
   const render = async ({ id, args: changes = [], globals = [] }) => {
     const known = stories.get(id);
     if (!known) return failure("unknown_story", "there is no story with this id");
+    if (known.problem) return failure("render_failed", known.problem);
     const { story, client } = known;
     const { args, refused } = applyArgs(story, changes);
     const usable = globals.filter(({ name, value }) => {
@@ -269,7 +297,7 @@ const open = async (directory) => {
       if (reason) refused.push({ name, reason });
       return !reason;
     });
-    const on_server = story.parameters.zbook?.server !== false;
+    const on_server = story.parameters.zbook?.server ?? settings.server ?? true;
     if (!on_server && !client) return failure("render_failed", "a story that is drawn in the browser has to be bundled. Install esbuild in this project, or use Bun");
     const { html = "", head = "" } = on_server ? await framework.render(story, await load(story, contextOf(story, args, usable, project))) : {};
     // A string needs no script to come to life.
@@ -343,13 +371,19 @@ const serve = async (directory) => {
 /** An error with the lines of the project that led to it, and without those of the adapter. */
 const trace = (error) => {
   if (!(error instanceof Error)) return String(error);
-  const lines = (error.stack ?? "").split("\n").filter((line) => /^\s*at /.test(line) && !/node:|\/\.zbook\/|node_modules|native/.test(line)).slice(0, 8);
-  return [`${error.name}: ${error.message}`, ...lines.map((line) => line.replaceAll(root + "/", "").replaceAll("file://", ""))].join("\n");
+  const all = (error.stack ?? "").split("\n").filter((line) => /^\s*at /.test(line) && !/node:|\/\.zbook\/|native/.test(line));
+  const own = all.filter((line) => !line.includes("node_modules")).slice(0, 8);
+  // When a package fails by itself, its name is all there is to go by.
+  const lines = own.length ? own : all.slice(0, 1);
+  const missing = /^(document|window|navigator|location|localStorage|HTMLElement) is not defined$/.exec(error.message);
+  const hint = missing ? [`There is no ${missing[1]} on the server. If a story can only work in a browser, set parameters.zbook to { server: false }. For all stories, set "server" to false in zbook.json.`] : [];
+  return [`${error.name}: ${error.message}`, ...hint, ...lines.map((line) => line.replaceAll(root + "/", "").replaceAll("file://", ""))].join("\n");
 };
 
 const [command, directory, mode = "development"] = process.argv.slice(2);
 try {
   if (command === "build") await build(directory, mode);
+  else if (command === "migrate") await (await import("./migrate.js")).migrate(Mistake, borrow);
   else await serve(directory);
 } catch (error) {
   console.error(error instanceof Mistake ? error.message : error);

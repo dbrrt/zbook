@@ -13,6 +13,7 @@ const usage =
     \\
     \\  init [directory]   Add zbook and a first story to a project
     \\      --zbook <path>   Use a local copy of zbook instead of downloading it
+    \\  migrate            Read the settings of a Storybook project, and list what does not carry over
     \\  dev                Show the stories in this project in the browser, and rebuild on changes
     \\      --port <number>  Default: 6006
     \\  build              Write the stories as a website for any static host
@@ -40,6 +41,7 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, command, "build")) return build(init, rest);
     if (std.mem.eql(u8, command, "test")) return check(init, rest);
     if (std.mem.eql(u8, command, "init")) return start(init, rest);
+    if (std.mem.eql(u8, command, "migrate")) return migrate(init, rest);
     if (std.mem.eql(u8, command, "help") or std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h"))
         return std.Io.File.stdout().writeStreamingAll(init.io, usage);
     fail("There is no command \"{s}\".\n\n{s}", .{ command, usage });
@@ -70,6 +72,15 @@ fn start(init: std.process.Init, args: []const [:0]const u8) !void {
     std.debug.print("Created src/button.zig and src/button.stories.zig. Next, run: {s}zbook dev\n", .{
         if (std.mem.eql(u8, directory, ".")) "" else try std.fmt.allocPrint(init.arena.allocator(), "cd {s} && ", .{directory}),
     });
+}
+
+fn migrate(init: std.process.Init, args: []const [:0]const u8) !void {
+    if (args.len > 0) fail("zbook migrate does not know \"{s}\".", .{args[0]});
+    const done = project.Project.migrate(init.gpa, init.io) catch |e| switch (e) {
+        error.NoRuntime => fail("zbook migrate needs Node or Bun.", .{}),
+        else => return e,
+    };
+    if (!done) std.process.exit(1);
 }
 
 fn dev(init: std.process.Init, args: []const [:0]const u8) !void {

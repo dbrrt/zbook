@@ -13,6 +13,7 @@ const settings_file = "zbook.json";
 const adapter = [_][2][]const u8{
     .{ "adapter.mjs", @embedFile("../js/adapter.mjs") },
     .{ "csf.js", @embedFile("../js/csf.js") },
+    .{ "migrate.js", @embedFile("../js/migrate.js") },
     .{ "client.js", @embedFile("../js/client.js") },
     .{ "html.server.js", @embedFile("../js/html.server.js") },
     .{ "html.client.js", @embedFile("../js/html.client.js") },
@@ -77,11 +78,7 @@ pub const Project = struct {
             .javascript => |runtime| @tagName(runtime),
         };
         const cwd = std.Io.Dir.cwd();
-        try cwd.createDirPath(p.io, ".zbook/adapter");
-        // The first keeps this directory out of repositories, the second says how to read the adapter.
-        try p.keep(".zbook/.gitignore", "*\n");
-        try p.keep(".zbook/package.json", "{\"type\":\"module\"}\n");
-        inline for (adapter) |file| try p.keep(".zbook/adapter/" ++ file[0], file[1]);
+        try p.installAdapter();
         var token: [6]u8 = undefined;
         p.io.random(&token);
         const directory = try std.fmt.allocPrint(p.gpa, "{s}/build-{x}", .{ store, token });
@@ -101,6 +98,26 @@ pub const Project = struct {
         cwd.deleteTree(p.io, directory) catch {};
         p.gpa.free(directory);
         return .{ .failed = result.stderr };
+    }
+
+    fn installAdapter(p: Project) !void {
+        try std.Io.Dir.cwd().createDirPath(p.io, ".zbook/adapter");
+        // The first keeps this directory out of repositories, the second says how to read the adapter.
+        try p.keep(".zbook/.gitignore", "*\n");
+        try p.keep(".zbook/package.json", "{\"type\":\"module\"}\n");
+        inline for (adapter) |file| try p.keep(".zbook/adapter/" ++ file[0], file[1]);
+    }
+
+    /// Writes zbook.json for a Storybook project. What it has to say goes to the terminal.
+    pub fn migrate(gpa: std.mem.Allocator, io: std.Io) !bool {
+        const p: Project = .{ .gpa = gpa, .io = io, .language = .zig };
+        try p.installAdapter();
+        for ([_][]const u8{ "node", "bun" }) |runtime| {
+            var child = std.process.spawn(io, .{ .argv = &.{ runtime, ".zbook/adapter/adapter.mjs", "migrate" } }) catch |e| if (e == error.FileNotFound) continue else return e;
+            const term = try child.wait(io);
+            return term == .exited and term.exited == 0;
+        }
+        return error.NoRuntime;
     }
 
     /// Two copies of zbook may do this at the same time.

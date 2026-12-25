@@ -1,0 +1,31 @@
+Wrote zbook.json for 2 files with stories.
+
+This does not carry over:
+
+- titlePrefix is not read. Stories that have no title get other addresses
+    .storybook/main.js
+
+- only one directory of static files is served, and from the root: ../more
+    .storybook/main.js
+
+- the addon some-addon is not loaded
+    .storybook/main.js
+
+- viteFinal is not read
+    .storybook/main.js
+
+- MDX is not read. Pages are written in Markdown, and show stories with {{story id}}
+    src/intro.mdx
+
+- play functions do not run. Write them as steps, in parameters.zbook.steps
+    src/link.stories.js:6
+
+Next, run: zbook dev
+
+{
+  "stories": "src",
+  "framework": "html",
+  "project": ".storybook/preview.js",
+  "head": ".storybook/preview-head.html",
+  "public": "static"
+}

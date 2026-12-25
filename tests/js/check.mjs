@@ -47,4 +47,20 @@ await Promise.all(
     if (made.length === 2 && JSON.stringify(made[0]) !== JSON.stringify(made[1])) complain(`${framework} gives other HTML on Bun than on Node`);
   }),
 );
+
+// A Storybook project: what migrate writes and lists, and how the result behaves.
+{
+  const copy = join(out, "storybook");
+  cpSync(join(here, "storybook"), copy, { recursive: true });
+  const migrated = await run(copy, "migrate");
+  const expected = readFileSync(join(here, "storybook.txt"), "utf8");
+  const said = `${migrated.text}\n${existsSync(join(copy, "zbook.json")) ? readFileSync(join(copy, "zbook.json"), "utf8") : ""}`;
+  if (said !== expected) complain("migrate says something else than storybook.txt", said);
+  if ((await run(copy, "migrate")).code !== 1) complain("migrate overwrites zbook.json");
+  const { code, text } = await run(copy, "test", "--update", "--no-browser");
+  if (code !== 1 || !text.includes("broken--could-not-load") || !text.includes("There is no document on the server") || !text.includes("2 updated")) complain("a file that does not load", text);
+  const site = await run(copy, "build", "--out", "site");
+  if (!existsSync(join(copy, "site/note.txt")) || !existsSync(join(copy, "site/story/link--relative"))) complain("the website of a migrated project", site.text);
+  console.log("storybook: migrated");
+}
 process.exit(failed ? 1 : 0);

@@ -44,6 +44,19 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, workshop: *Workshop, options: Opt
     defer out.close(io);
     try write(io, out, mark, "");
 
+    // Pages come later, so that they win over a file with the same name.
+    for ([_]?[]const u8{ listed.public, listed.assets, listed.bundles }, [_][]const u8{ "", "assets/", "_client/" }) |from_directory, to| if (from_directory) |directory| {
+        var from = cwd.openDir(io, directory, .{ .iterate = true }) catch return complain("The directory of the assets, \"{s}\", cannot be opened.", .{directory});
+        defer from.close(io);
+        var walker = try from.walk(arena);
+        while (try walker.next(io)) |entry| {
+            var name: std.Io.Writer.Allocating = .init(arena);
+            try std.Uri.Component.percentEncode(&name.writer, entry.path, isPlain);
+            const file = try assets.read(arena, io, directory, name.written()) orelse continue;
+            try write(io, out, try std.fmt.allocPrint(arena, "{s}{s}", .{ to, entry.path }), file.body);
+        }
+    };
+
     var links: site.Variants = .{ .arena = arena };
     var failures: usize = 0;
     var writer: Pages = .{ .arena = arena, .io = io, .out = out, .index = listed, .renderer = server.rendererOf(&now.build.?.renderer), .variants = &links, .interactive = options.interactive, .failures = &failures };
@@ -69,18 +82,6 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, workshop: *Workshop, options: Opt
     }
     const home = try site.respond(arena, writer.now(""), "/", "");
     try writer.page(if (home.location) |to| std.mem.trimEnd(u8, to[1..], "/") else "/", "", "");
-
-    for ([_]?[]const u8{ listed.assets, listed.bundles }, [_][]const u8{ "assets", "_client" }) |from_directory, to| if (from_directory) |directory| {
-        var from = cwd.openDir(io, directory, .{ .iterate = true }) catch return complain("The directory of the assets, \"{s}\", cannot be opened.", .{directory});
-        defer from.close(io);
-        var walker = try from.walk(arena);
-        while (try walker.next(io)) |entry| {
-            var name: std.Io.Writer.Allocating = .init(arena);
-            try std.Uri.Component.percentEncode(&name.writer, entry.path, isPlain);
-            const file = try assets.read(arena, io, directory, name.written()) orelse continue;
-            try write(io, out, try std.fmt.allocPrint(arena, "{s}/{s}", .{ to, entry.path }), file.body);
-        }
-    };
 
     if (options.interactive) {
         const wasm = try cwd.readFileAlloc(io, project.wasm_program, arena, .unlimited);

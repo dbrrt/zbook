@@ -307,6 +307,24 @@
       "message": ""
     },
     {
+      "story": "clean--modal",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--modal",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--modal",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
       "story": "clean--hidden",
       "check": "markup",
       "state": "passed",

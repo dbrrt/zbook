@@ -252,17 +252,24 @@ Story Format 3, such as `button.stories.tsx`:
 | `stories` | The directory of the stories, or a list of them. `src` if left out |
 | `framework` | `react`, `vue`, `svelte`, or `html` for functions that return a string. If left out, the one in `package.json` |
 | `project` | A file with decorators, parameters, and globals for all stories |
+| `server` | `false` if the stories can only be drawn in a browser, for example because they use MSW |
 | `runtime` | `node` or `bun`. If left out, Bun where there is a `bun.lock` |
+| `public` | A directory whose files are served from the root, such as `public/logo.png` as `/logo.png` |
 | `assets`, `head`, `brand` | A directory to serve under `/assets/`, a file with markup for the head, and `{ "name", "logo" }` |
 
 The server renders the complete HTML, and the browser then hydrates it. A difference between the two fails
-`zbook test`. A story that only works in a browser sets `parameters: { zbook: { server: false } }`. Steps, canvas, and
+`zbook test`. A story that only works in a browser sets `parameters: { zbook: { server: false } }`; its stored HTML is
+empty, so test it with steps and screenshots. Steps, canvas, and
 screenshot settings go into `parameters.zbook` as well.
 
 Node needs `esbuild` in the project, and Bun has its own bundler. zbook compiles Svelte and Vue components with the
 compiler that the project has installed. It writes to `.zbook`, which ignores itself in Git.
 
-Not supported: `play` functions, addons, MDX, and settings of Vite or webpack. A website from `zbook build` has no
+For a Storybook project, `zbook migrate` writes `zbook.json` from `.storybook`, and lists each place that uses
+something zbook does not have. It changes no other file.
+
+Not supported: `play` functions, addons, MDX, and settings of Vite or webpack. Import aliases are read from
+`tsconfig.json`, and `import.meta.env` has the variables that start with `VITE_` or `STORYBOOK_`. A website from `zbook build` has no
 controls or search for these stories.
 
 ### Safety

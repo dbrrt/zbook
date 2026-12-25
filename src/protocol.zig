@@ -34,6 +34,8 @@ pub const Index = struct {
     head: []const u8 = "",
     /// A directory, relative to where the renderer runs, to serve under /assets/.
     assets: ?[]const u8 = null,
+    /// A directory to serve from the root, for what zbook itself has no page at.
+    public: ?[]const u8 = null,
     /// A directory of scripts and styles that the renderer made, to serve under /_client/.
     bundles: ?[]const u8 = null,
     brand: Brand = .{},

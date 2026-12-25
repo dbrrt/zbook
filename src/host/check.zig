@@ -286,6 +286,7 @@ const Visit = struct {
         defer if (v.worker.browser != null) page.close(arena);
 
         v.doing = .accessibility;
+        _ = try page.evaluate(arena, awake);
         _ = try page.evaluate(arena, comptime site.embedded("roles.js"));
         _ = try page.evaluate(arena, comptime site.embedded("accessibility.js"));
         const before = try v.problems(&page);
@@ -388,6 +389,14 @@ const Visit = struct {
         return try std.fmt.allocPrint(v.arena, "{d} pixels differ ({d:.3}%), all within {d}x{d} at {d},{d}.{s}", .{ d.pixels, percent, d.right - d.left, d.bottom - d.top, d.left, d.top, note });
     }
 };
+
+/// Waits for a story that a script draws or brings to life. One that takes too long is looked at as it is.
+const awake =
+    \\(async () => {
+    \\  const end = performance.now() + 5000;
+    \\  while (document.getElementById("zbook-story") && !document.documentElement.dataset.zbook && performance.now() < end) await new Promise((later) => setTimeout(later, 10));
+    \\})()
+;
 
 /// Brings a page to rest and covers what the story masks. Gives the size of the page.
 const settle =

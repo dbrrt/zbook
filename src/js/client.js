@@ -11,7 +11,17 @@ const tell = (type, args) => {
   parent.postMessage({ zbook: "action", type, target: "", data: data.slice(0, 2000) }, location.origin);
 };
 
-export const start = async (module, path, settings, framework) => {
+export const start = async (...all) => {
+  try {
+    await draw(...all);
+    document.documentElement.dataset.zbook = "ready";
+  } catch (error) {
+    document.documentElement.dataset.zbook = "failed";
+    throw error;
+  }
+};
+
+const draw = async (module, path, settings, framework) => {
   const { id, args: changes, globals, complete } = JSON.parse(document.getElementById("zbook-story").textContent);
   const project = projectOf(settings);
   const story = storiesOf(module, path, project).find((one) => one.id === id);
@@ -25,5 +35,4 @@ export const start = async (module, path, settings, framework) => {
   const context = await load(story, contextOf(story, args, globals, project));
   context.canvasElement = root;
   await framework.show(root, story, context, complete);
-  document.documentElement.dataset.zbook = "ready";
 };
