@@ -1,0 +1,102 @@
+//! What the host and a renderer say to each other over the renderer's standard input and output.
+//!
+//! Each message is a frame: its length as a 32-bit little-endian integer, then that many bytes of
+//! JSON. The host asks, the renderer answers each request once, in order. The first request is
+//! `hello`. See docs/protocol.md.
+const std = @import("std");
+
+pub const version: u32 = 1;
+pub const max_frame = 16 * 1024 * 1024;
+
+pub const Request = union(enum) {
+    hello: struct { version: u32 },
+    list: struct {},
+    render: struct { id: []const u8 },
+};
+
+pub const Response = union(enum) {
+    hello: struct { version: u32 },
+    stories: []const StoryInfo,
+    html: []const u8,
+    failure: Failure,
+};
+
+pub const StoryInfo = struct { id: []const u8, title: []const u8, name: []const u8 };
+
+pub const Failure = struct {
+    code: Code,
+    message: []const u8,
+
+    pub const Code = enum { version_mismatch, bad_request, unknown_story, render_failed };
+};
+
+pub fn encode(arena: std.mem.Allocator, message: anytype) error{ OutOfMemory, FrameTooLarge }![]u8 {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    out.writer.writeAll(&.{ 0, 0, 0, 0 }) catch return error.OutOfMemory;
+    std.json.Stringify.value(message, .{}, &out.writer) catch return error.OutOfMemory;
+    const frame = out.written();
+    if (frame.len - 4 > max_frame) return error.FrameTooLarge;
+    std.mem.writeInt(u32, frame[0..4], @intCast(frame.len - 4), .little);
+    return frame;
+}
+
+pub fn frameLength(header: *const [4]u8) error{ FrameTooLarge, MalformedFrame }!usize {
+    const len = std.mem.readInt(u32, header, .little);
+    if (len == 0) return error.MalformedFrame;
+    if (len > max_frame) return error.FrameTooLarge;
+    return len;
+}
+
+pub fn decode(comptime T: type, arena: std.mem.Allocator, payload: []const u8) error{ OutOfMemory, MalformedFrame }!T {
+    return std.json.parseFromSliceLeaky(T, arena, payload, .{ .allocate = .alloc_always }) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.MalformedFrame,
+    };
+}
+
+/// Returns null when the other side closed the stream between frames.
+pub fn read(comptime T: type, arena: std.mem.Allocator, in: *std.Io.Reader) !?T {
+    _ = in.peekByte() catch |e| return if (e == error.EndOfStream) null else e;
+    var header: [4]u8 = undefined;
+    try in.readSliceAll(&header);
+    const payload = try arena.alloc(u8, try frameLength(&header));
+    try in.readSliceAll(payload);
+    return try decode(T, arena, payload);
+}
+
+const testing = std.testing;
+
+test "messages survive a round trip" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const arena = state.allocator();
+    const nasty = "<p>\"\\\n\u{1F600}\x00</p>\xff";
+    const sent = [_]Response{
+        .{ .hello = .{ .version = 7 } },
+        .{ .stories = &.{.{ .id = "a--b", .title = "A", .name = "B" }} },
+        .{ .html = nasty },
+        .{ .failure = .{ .code = .unknown_story, .message = "no" } },
+    };
+    var bytes: std.ArrayList(u8) = .empty;
+    for (sent) |m| try bytes.appendSlice(arena, try encode(arena, m));
+    var in: std.Io.Reader = .fixed(bytes.items);
+    for (sent) |m| try testing.expectEqualDeep(m, (try read(Response, arena, &in)).?);
+    try testing.expectEqual(null, try read(Response, arena, &in));
+}
+
+test "malformed and oversized frames are refused" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const cases = [_]struct { []const u8, anyerror }{
+        .{ "\x00\x00\x00\x00", error.MalformedFrame },
+        .{ "\x01\x00\x00\x00{", error.MalformedFrame },
+        .{ "\x0c\x00\x00\x00{\"nope\":{}} ", error.MalformedFrame },
+        .{ "\xff\xff\xff\xff", error.FrameTooLarge },
+        .{ "\x05\x00", error.EndOfStream },
+        .{ "\x05\x00\x00\x00{}", error.EndOfStream },
+    };
+    for (cases) |case| {
+        var in: std.Io.Reader = .fixed(case[0]);
+        try testing.expectError(case[1], read(Request, state.allocator(), &in));
+    }
+}
