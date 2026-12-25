@@ -3,6 +3,11 @@
 A workshop for building components on their own, like Storybook, with a server written in Zig that
 renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workshop-dark.png">
+  <img src="docs/images/workshop-light.png" alt="The workshop: a tree of stories on the left, a sign-in form as the preview, and controls for its arguments below it.">
+</picture>
+
 **Status:** early. You can browse and preview stories written in Zig, and the browser follows as you save.
 JavaScript frameworks are planned.
 It has been tried on Linux only so far.
@@ -129,6 +134,8 @@ file, where the logo is one of the assets.
 Each component has a Docs page with its description, its arguments with their types and defaults, and all of
 its stories. The texts are the doc comments: on `meta`, on each story, and on the fields of `Args`.
 
+![The Docs page of a button: its description, a table of its arguments, and its first story.](docs/images/docs.png)
+
 A Markdown file in the stories' directory becomes a page. It can show a story on a line of its own, or link to
 one. `index.md` is what zbook opens first.
 
@@ -170,6 +177,8 @@ pub const opens: zbook.Story(Args) = .{ .args = .{}, .steps = &.{
     .{ .expect = .{ .element = .{ .css = "#menu" }, .is = .visible } },
 } };
 ```
+
+![The Steps panel below a sign-in form, with each step and whether it worked.](docs/images/steps.png)
 
 Elements are found by `role`, `label`, `text`, or `css`, and exactly one visible element has to match. There are also
 the steps `fill` and `press`. Each step is tried for two seconds. A page whose script throws an error fails as well.
