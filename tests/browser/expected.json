@@ -1,0 +1,514 @@
+{
+  "results": [
+    {
+      "story": "bad--name",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--name",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "button has no name. Give it text, a label, or aria-label. (name)\ninput has no name. Give it text, a label, or aria-label. (name)\na has no name. Give it text, a label, or aria-label. (name)"
+    },
+    {
+      "story": "bad--name",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--alt",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--alt",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "img has no alt. Describe the image, or use alt=\"\" when it says nothing new. (alt)"
+    },
+    {
+      "story": "bad--alt",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--role",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--role",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "div has the role \"buton\", which does not exist. (role)"
+    },
+    {
+      "story": "bad--role",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--aria",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--aria",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "p has aria-labeledby, which does not exist. (aria)\np has aria-describedby=\"gone\", but there is no element with that id. (aria)\ndiv \"Three\" has the role \"checkbox\" but no aria-checked. (aria)"
+    },
+    {
+      "story": "bad--aria",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--focus",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--focus",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "div \"Save\" has the role \"button\" but cannot be reached with the keyboard. Add tabindex=\"0\". (focus)\nbutton \"First\" has a tabindex above 0, which puts it before everything else. (focus)"
+    },
+    {
+      "story": "bad--focus",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--nested",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--nested",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "button \"Buy\" is inside a \"Card Buy\". A control cannot hold another. (nested)"
+    },
+    {
+      "story": "bad--nested",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--heading",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--heading",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "h3 \"Three\" is a heading of level 3 right after one of level 1. (heading)\nh2 is an empty heading. (heading)"
+    },
+    {
+      "story": "bad--heading",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--list",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--list",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "li is not in a list. (list)"
+    },
+    {
+      "story": "bad--list",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--id",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--id",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "input#a \"Second\" has the id of an earlier element, so what refers to it finds the other one. (id)"
+    },
+    {
+      "story": "bad--id",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--contrast",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--contrast",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "p has a contrast of 2.84 (#999999 on #ffffff). It needs 4.5. (contrast)\np has a contrast of 1.80 (#64d1d7 on #ffffff). It needs 4.5. (contrast)\nb has a contrast of 3.65 (#666666 on #000000). It needs 4.5. (contrast)"
+    },
+    {
+      "story": "bad--contrast",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--hidden",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--hidden",
+      "check": "accessibility",
+      "state": "failed",
+      "message": "div is hidden from screen readers, but the keyboard reaches button \"Save\". (hidden)"
+    },
+    {
+      "story": "bad--hidden",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--ignored",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--ignored",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "bad--ignored",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--names",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--names",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--names",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--images",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--images",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--images",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--roles",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--roles",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--roles",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--structure",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--structure",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--structure",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--colors",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--colors",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--colors",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--hidden",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--hidden",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "clean--hidden",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--missing",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--missing",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 2: Click the button \"Three\"\n  no visible element matches. There is: button \"One\", button \"Two\", button \"Under\""
+    },
+    {
+      "story": "steps--missing",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--disabled",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--disabled",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 1: Click the button \"Two\"\n  button \"Two\" is disabled"
+    },
+    {
+      "story": "steps--disabled",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--several",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--several",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 1: Click the element button\n  3 elements match: button \"One\", button \"Two\", button \"Under\""
+    },
+    {
+      "story": "steps--several",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--covered",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--covered",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 1: Click the button \"Under\"\n  button \"Under\" is covered by div#cover"
+    },
+    {
+      "story": "steps--covered",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--wrong-value",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--wrong-value",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 2: Expect the field \"Name\" to have the value \"Eve\"\n  input \"Name\": its value is \"\\\"<Ada>\\\" & 'x'\""
+    },
+    {
+      "story": "steps--wrong-value",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--no-option",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--no-option",
+      "check": "steps",
+      "state": "failed",
+      "message": "Step 1: Fill the field \"Size\" with \"Huge\"\n  select \"Size\" has no option \"Huge\""
+    },
+    {
+      "story": "steps--no-option",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--throws",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--throws",
+      "check": "steps",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--throws",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--throws",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--throws",
+      "check": "page",
+      "state": "failed",
+      "message": "Error: boom\n    at /preview/steps--throws:8:34"
+    },
+    {
+      "story": "steps--dialog",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--dialog",
+      "check": "steps",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--dialog",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--dialog",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--shadow",
+      "check": "markup",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--shadow",
+      "check": "steps",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--shadow",
+      "check": "accessibility",
+      "state": "passed",
+      "message": ""
+    },
+    {
+      "story": "steps--shadow",
+      "check": "screenshot",
+      "state": "passed",
+      "message": ""
+    }
+  ]
+}

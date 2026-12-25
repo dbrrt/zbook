@@ -60,6 +60,9 @@ pub const StoryInfo = struct {
     actions: []const []const u8 = &.{ "click", "input", "submit" },
     /// What to do with it, and what should happen.
     steps: []const Step = &.{},
+    screenshot: Screenshot = .{},
+    /// Rules of accessibility that it breaks on purpose.
+    ignored_rules: []const []const u8 = &.{},
     /// What the component is for, and what this story shows.
     about: []const u8 = "",
     description: []const u8 = "",
@@ -93,6 +96,15 @@ pub const Arg = struct {
 
 /// A choice that applies to every story, such as a theme. The first option is the default.
 pub const Global = struct { name: []const u8, options: []const []const u8 };
+
+/// How `zbook test --screenshots` compares a story with its stored picture.
+pub const Screenshot = struct {
+    /// CSS selectors of what differs each time, such as a clock. It is covered.
+    mask: []const []const u8 = &.{},
+    /// How many of the pixels may differ.
+    tolerance_percent: f32 = 0,
+    skip: bool = false,
+};
 
 /// Something a person would do with a story, or see.
 pub const Step = union(enum) {

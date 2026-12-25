@@ -98,6 +98,7 @@ pub const files = .{
     .{ "actions.js", "text/javascript" },
     .{ "roles.js", "text/javascript" },
     .{ "steps.js", "text/javascript" },
+    .{ "accessibility.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };
 

@@ -1,0 +1,8 @@
+.{
+    .name = .browser_tests,
+    .version = "0.0.0",
+    .fingerprint = 0x7d5beb4ffdf486b8,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{ .zbook = .{ .path = "../.." } },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

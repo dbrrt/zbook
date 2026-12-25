@@ -191,10 +191,39 @@
     target.disabled = false;
   });
 
+  // Checks the preview while the panel is open.
+  const inspect = async () => {
+    const frame = document.querySelector("#preview");
+    const page = frame?.contentDocument;
+    if (!document.querySelector("#tab-accessibility")?.checked || page?.readyState !== "complete") return;
+    const { root } = document.querySelector("[data-panel=accessibility]").dataset;
+    for (const name of ["roles", "accessibility"]) {
+      const script = page.createElement("script");
+      script.src = new URL(`${root}_zbook/${name}.js`, location.href);
+      await new Promise((ready, failed) => {
+        script.addEventListener("load", ready);
+        script.addEventListener("error", failed);
+        page.head.append(script);
+      });
+      script.remove();
+    }
+    const list = document.querySelector("#accessibility");
+    const problems = frame.contentWindow.zbookAccessibility(list.dataset.ignored.split(" "));
+    list.replaceChildren(...problems.map(({ rule, message }) => {
+      const item = document.createElement("li");
+      item.textContent = `${message} (${rule})`;
+      return item;
+    }));
+    document.querySelector("#accessibility-result").textContent = problems.length ? `${problems.length} to fix` : "Nothing found. A person still has to try it with a keyboard and a screen reader.";
+  };
+  document.querySelector("#preview")?.addEventListener("load", () => inspect().catch(() => {}));
+  document.addEventListener("change", ({ target }) => target.id === "tab-accessibility" && inspect().catch(() => {}));
+
   // The open panel, the look, and the layout outlast the page.
   const remember = (name, value) => (value ? localStorage.setItem(name, value) : localStorage.removeItem(name));
   const tab = document.getElementById("tab-" + sessionStorage.getItem("zbook:panel"));
   if (tab) tab.checked = true;
+  inspect().catch(() => {});
   for (const name of ["theme", "layout"]) {
     const select = document.getElementById(name);
     select.value = localStorage.getItem("zbook:" + name) ?? "";

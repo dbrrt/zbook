@@ -13,6 +13,8 @@ last_id: u32 = 0,
 pending: std.ArrayList(u8) = .empty,
 /// Chrome's own words about the last call it refused.
 refusal: []const u8 = "",
+/// Its name, its version, and the system it runs on.
+version: []const u8 = "",
 /// How long one answer may take.
 timeout_ms: i64 = 15_000,
 
@@ -56,9 +58,14 @@ pub fn start(gpa: std.mem.Allocator, io: std.Io, profile: []const u8) error{ Out
     var b: Browser = .{ .gpa = gpa, .io = io, .child = child, .profile = profile };
     var state: std.heap.ArenaAllocator = .init(gpa);
     defer state.deinit();
-    _ = b.call(state.allocator(), null, "Browser.getVersion", .{}) catch {
+    const about = b.call(state.allocator(), null, "Browser.getVersion", .{}) catch {
         b.deinit();
         return error.NoBrowser;
+    };
+    const builtin = @import("builtin");
+    b.version = std.fmt.allocPrint(gpa, "{s} on {t} {t}", .{ text(about, &.{"product"}), builtin.os.tag, builtin.cpu.arch }) catch |e| {
+        b.deinit();
+        return e;
     };
     return b;
 }
@@ -66,6 +73,7 @@ pub fn start(gpa: std.mem.Allocator, io: std.Io, profile: []const u8) error{ Out
 pub fn deinit(b: *Browser) void {
     b.child.kill(b.io);
     b.pending.deinit(b.gpa);
+    b.gpa.free(b.version);
     // Its helper processes may still be writing for a moment.
     for (0..20) |_| {
         std.Io.Dir.cwd().deleteTree(b.io, b.profile) catch {};
@@ -92,6 +100,10 @@ pub const Page = struct {
         _ = try p.call(arena, "Runtime.enable", .{});
         _ = try p.call(arena, "Page.setLifecycleEventsEnabled", .{ .enabled = true });
         _ = try p.call(arena, "Emulation.setDeviceMetricsOverride", .{ .width = width, .height = height, .deviceScaleFactor = 1, .mobile = false });
+        _ = try p.call(arena, "Emulation.setEmulatedMedia", .{ .features = .{
+            .{ .name = "prefers-reduced-motion", .value = "reduce" },
+            .{ .name = "prefers-color-scheme", .value = "light" },
+        } });
         const loader = text(try p.call(arena, "Page.navigate", .{ .url = url }), &.{"loaderId"});
         const deadline = b.now() + b.timeout_ms;
         while (true) {

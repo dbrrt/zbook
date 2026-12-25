@@ -178,11 +178,12 @@ pub fn build(b: *std.Build) void {
     const compared = b.addRunArtifact(host);
     compared.setCwd(b.path("examples"));
     compared.addArg("test");
+    const chrome_missing = "SKIPPED: this needs Chrome.";
     const has_chrome = b.graph.environ_map.contains("CHROME") or
         if (b.findProgram(&.{ "google-chrome", "google-chrome-stable", "chromium", "chromium-browser" }, &.{})) |_| true else |_| false;
     if (!has_chrome) {
         compared.addArg("--no-browser");
-        examples.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: the steps of the examples need Chrome." }).step);
+        examples.dependOn(&b.addSystemCommand(&.{ "echo", chrome_missing }).step);
     }
     compared.has_side_effects = true;
     // Both build the examples.
@@ -194,6 +195,29 @@ pub fn build(b: *std.Build) void {
         compare.addDirectoryArg(static_site);
         examples.dependOn(&compare.step);
     } else |_| examples.dependOn(&b.addSystemCommand(&.{ "echo", "SKIPPED: comparing WebAssembly with the server needs Node." }).step);
+
+    const browser_tests = b.step("test-browser", "Check steps, accessibility rules, and screenshots in Chrome");
+    if (has_chrome) {
+        // Many of these stories have to fail, each for the reason written down in expected.json.
+        const first = b.addRunArtifact(host);
+        first.setCwd(b.path("tests/browser"));
+        first.addArgs(&.{ "test", "--screenshots", "--update", "--snapshots" });
+        const copies = first.addOutputDirectoryArg("copies");
+        first.has_side_effects = true;
+        first.expectExitCode(1);
+        const second = b.addRunArtifact(host);
+        second.setCwd(b.path("tests/browser"));
+        second.addArgs(&.{ "test", "--screenshots", "--snapshots" });
+        second.addDirectoryArg(copies);
+        second.addArg("--json");
+        const results = second.addOutputFileArg("results.json");
+        second.has_side_effects = true;
+        second.expectExitCode(1);
+        const same = b.addSystemCommand(&.{ "diff", "-u" });
+        same.addFileArg(b.path("tests/browser/expected.json"));
+        same.addFileArg(results);
+        browser_tests.dependOn(&same.step);
+    } else browser_tests.dependOn(&b.addSystemCommand(&.{ "echo", chrome_missing }).step);
 
     // Mistakes that must be refused by the compiler, with a message that says what is wrong.
     for ([_][2][]const u8{

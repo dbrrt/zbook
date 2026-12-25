@@ -5,6 +5,7 @@ const checking = @import("host/check.zig");
 const exporting = @import("host/export.zig");
 const project = @import("host/project.zig");
 const server = @import("host/server.zig");
+const reporting = @import("host/report.zig");
 const scaffold = @import("scaffold.zig");
 
 const usage =
@@ -17,12 +18,16 @@ const usage =
     \\  build              Write the stories as a website for any static host
     \\      --out <path>     Default: zbook-site
     \\      --no-wasm        Leave out controls and search, which need WebAssembly
-    \\  test [part of id]  Compare the HTML of the stories with stored copies, and do their steps
-    \\                       in Chrome
+    \\  test [part of id]  Compare the HTML of the stories with stored copies. In Chrome, do their
+    \\                       steps and check their accessibility
+    \\      --screenshots    Compare pictures of the stories, too
     \\      --update         Store what has changed
     \\      --snapshots <path>
     \\                       Where the copies are. Default: snapshots
-    \\      --no-browser     Leave out the steps
+    \\      --no-browser     Leave out what needs Chrome
+    \\      --jobs <number>  How many stories to test at a time
+    \\      --junit <path>   Write the results as JUnit XML
+    \\      --json <path>    Write the results as JSON
     \\  help               Show this text
     \\
 ;
@@ -120,6 +125,10 @@ fn build(init: std.process.Init, args: []const [:0]const u8) !void {
 fn check(init: std.process.Init, args: []const [:0]const u8) !void {
     const arena = init.arena.allocator();
     var options: checking.Options = .{};
+    // Each job runs a browser, which has several processes of its own.
+    options.jobs = std.math.clamp((std.Thread.getCpuCount() catch 2) / 2, 1, 6);
+    var junit: ?[]const u8 = null;
+    var json: ?[]const u8 = null;
     var only: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
@@ -127,14 +136,23 @@ fn check(init: std.process.Init, args: []const [:0]const u8) !void {
             options.update = true;
         } else if (std.mem.eql(u8, args[i], "--no-browser")) {
             options.browser = false;
+        } else if (std.mem.eql(u8, args[i], "--screenshots")) {
+            options.screenshots = true;
         } else if (std.mem.eql(u8, args[i], "--snapshots")) {
-            i += 1;
-            options.snapshots = if (i < args.len) args[i] else unable("--snapshots needs a path.", .{});
+            options.snapshots = argument(args, &i);
+        } else if (std.mem.eql(u8, args[i], "--junit")) {
+            junit = argument(args, &i);
+        } else if (std.mem.eql(u8, args[i], "--json")) {
+            json = argument(args, &i);
+        } else if (std.mem.eql(u8, args[i], "--jobs")) {
+            options.jobs = std.fmt.parseInt(usize, argument(args, &i), 10) catch 0;
+            if (options.jobs == 0 or options.jobs > 64) unable("--jobs needs a number from 1 to 64.", .{});
         } else if (std.mem.startsWith(u8, args[i], "-") or args[i].len == 0) {
             unable("zbook test does not know \"{s}\".", .{args[i]});
         } else try only.append(arena, args[i]);
     }
     options.only = only.items;
+    if (options.screenshots and !options.browser) unable("--screenshots needs a browser, which --no-browser leaves out.", .{});
     std.debug.print("Building the stories...\n", .{});
     const built = project.build(init.gpa, init.io, "zbook-stories") catch |e| unable("The stories did not build. {t}", .{e});
     if (built == .failed) unable("{s}\nThe stories did not build.", .{built.failed});
@@ -151,13 +169,28 @@ fn check(init: std.process.Init, args: []const [:0]const u8) !void {
         .results => |results| results,
         .problem => |problem| unable("{s}", .{problem}),
     };
+    inline for (.{ .{ junit, reporting.junit }, .{ json, reporting.json } }) |wanted| if (wanted[0]) |path| {
+        var text: std.Io.Writer.Allocating = .init(arena);
+        try wanted[1](&text.writer, results);
+        if (std.fs.path.dirname(path)) |parent| std.Io.Dir.cwd().createDirPath(init.io, parent) catch {};
+        std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = text.written() }) catch |e| unable("\"{s}\" cannot be written: {t}", .{ path, e });
+    };
     var counts = [_]usize{0} ** 4;
+    var pictures = false;
     for (results) |r| {
         counts[@intFromEnum(r.state)] += 1;
+        if (r.check == .screenshot and r.state == .failed) pictures = true;
         if (r.state == .failed or r.state == .updated) std.debug.print("\n{s} {s} ({t})\n{s}\n", .{ if (r.state == .failed) "FAILED " else "UPDATED", r.story, r.check, std.mem.trimEnd(u8, r.message, "\n") });
     }
     std.debug.print("\n{d} passed, {d} updated, {d} skipped, {d} failed.\n", .{ counts[0], counts[1], counts[2], counts[3] });
+    if (pictures) std.debug.print("To see the pictures that changed, open {s}/index.html\n", .{options.review});
     std.process.exit(if (counts[3] > 0) 1 else 0);
+}
+
+/// The value that follows an option.
+fn argument(args: []const [:0]const u8, i: *usize) []const u8 {
+    i.* += 1;
+    return if (i.* < args.len) args[i.*] else unable("{s} needs a value.", .{args[i.* - 1]});
 }
 
 fn unable(comptime fmt: []const u8, args: anytype) noreturn {

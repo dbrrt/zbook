@@ -12,6 +12,7 @@ pub const Html = html.Html;
 pub const Raw = html.Raw;
 pub const raw = html.raw;
 pub const escape = html.escape;
+pub const Screenshot = protocol.Screenshot;
 pub const Step = protocol.Step;
 pub const Element = protocol.Element;
 pub const Brand = protocol.Brand;

@@ -98,6 +98,11 @@ An element is given by `role`, `label`, `text`, or `css`. It can be expected to 
 `disabled`, `enabled`, `checked`, or `unchecked`, each with `{}`, or to have the given `text`, `contains`, or
 `value`, or `attribute`, as `{"name":"open","value":""}`.
 
+## Tests
+
+`screenshot` is how a picture of the story is compared, `{"mask":[".clock"],"tolerance_percent":0.1,"skip":false}`,
+and `ignored_rules` lists the rules of accessibility that it breaks on purpose, such as `["contrast"]`.
+
 ## Head, assets, and brand
 
 The index can have `head`, markup for the head of every preview, and `assets`, a directory relative to where

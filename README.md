@@ -176,9 +176,58 @@ the steps `fill` and `press`. Each step is tried for two seconds. A page whose s
 The events come from a script, so the browser does not add its own reaction to a key: `press` "Tab" does not move the
 focus.
 
-zbook looks for Chrome in the usual places, or uses the one that `CHROME` names. `--no-browser` leaves the steps out.
+zbook looks for Chrome in the usual places, or uses the one that `CHROME` names. `--no-browser` leaves out all that
+needs it.
 
-The exit code is 1 when a story fails and 2 when nothing could be tested, as when the stories do not build.
+#### Accessibility
+
+`zbook test` and the Accessibility panel look for mistakes that a program can find, before and after the steps:
+
+| Rule | Finds |
+|------|-------|
+| `name`, `alt` | controls without a name, images without a description |
+| `role`, `aria` | roles and attributes that do not exist, ids that lead nowhere, states that are missing |
+| `focus`, `hidden` | controls that the keyboard cannot reach, or reaches although they are hidden |
+| `nested`, `list`, `heading`, `id` | controls in controls, items without a list, skipped heading levels, ids used twice |
+| `contrast` | text too close to the color behind it. Text on an image is left out |
+
+A story that breaks a rule on purpose says so: `.ignored_rules = &.{"contrast"}`, or the same in `meta`. Passing does
+not make a component accessible. Try it with a keyboard and a screen reader, too.
+
+#### Screenshots
+
+`zbook test --screenshots` also compares a picture of each story, taken after its steps, and writes a page that shows
+what changed. `--update` works as before. A story can cover what differs each time, allow a share of the pixels to
+differ, or be left out:
+
+```zig
+.screenshot = .{ .mask = &.{".clock"}, .tolerance_percent = 0.1 },
+```
+
+Fonts and browsers draw differently from one machine to the next, so make and compare pictures on the same one, such as
+your CI. Each picture notes the browser that made it, and a failure says when that was another.
+
+#### In CI
+
+The exit code is 1 when a story fails and 2 when nothing could be tested, as when the stories do not build. `--junit`
+and `--json` write the results to a file. `--jobs` sets how many stories are tested at a time.
+
+```yaml
+# .github/workflows/stories.yml
+on: [push]
+jobs:
+  stories:
+    runs-on: ubuntu-latest # has Chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.16.0 }
+      - run: git clone --depth 1 https://github.com/dbrrt/zbook.git ../zbook && cd ../zbook && zig build -Doptimize=ReleaseSafe
+      - run: ../zbook/zig-out/bin/zbook test --junit results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: results, path: results.xml }
+```
 
 ### Safety
 

@@ -344,7 +344,7 @@ fn docs(h: *Html, page: Page, first: StoryInfo) Error!void {
     try h.close("article");
 }
 
-const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "steps", "Steps" }, .{ "source", "Source" }, .{ "html", "HTML" } };
+const tabs = [_][2][]const u8{ .{ "arguments", "Arguments" }, .{ "actions", "Actions" }, .{ "steps", "Steps" }, .{ "accessibility", "Accessibility" }, .{ "source", "Source" }, .{ "html", "HTML" } };
 
 /// Works without a script: the chosen radio button decides which panel the stylesheet shows.
 fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
@@ -397,6 +397,14 @@ fn panels(h: *Html, page: Page, s: StoryInfo) Error!void {
         }
         try h.close("ol");
     }
+    try h.close("div");
+
+    try h.open("div", .{ .class = "panel", .@"data-panel" = "accessibility", .@"data-root" = page.links.root });
+    try h.open("noscript", .{});
+    try h.element("p", .{ .class = "note" }, "Checking the preview needs JavaScript.");
+    try h.close("noscript");
+    try h.element("p", .{ .class = "note", .id = "accessibility-result", .role = "status" }, "");
+    try h.element("ul", .{ .id = "accessibility", .@"data-ignored" = try std.mem.join(page.arena, " ", s.ignored_rules) }, "");
     try h.close("div");
 
     try h.open("div", .{ .class = "panel", .@"data-panel" = "source" });

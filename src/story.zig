@@ -15,6 +15,8 @@ pub const Meta = struct {
     tags: []const []const u8 = &.{},
     /// Browser events to log, such as "click" or "keydown".
     actions: []const []const u8 = &.{ "click", "input", "submit" },
+    /// Rules of accessibility that these stories break on purpose, such as "contrast".
+    ignored_rules: []const []const u8 = &.{},
 };
 
 /// How zbook first shows a story. The toolbar can change it. A story's own settings replace its file's.
@@ -71,6 +73,9 @@ pub fn Story(comptime Args: type) type {
         actions: ?[]const []const u8 = null,
         /// Done in order by `zbook test` in a browser, and by the Steps panel.
         steps: []const protocol.Step = &.{},
+        screenshot: protocol.Screenshot = .{},
+        /// Added to the file's.
+        ignored_rules: []const []const u8 = &.{},
     };
 }
 
@@ -82,6 +87,8 @@ pub const Entry = struct {
     tags: []const []const u8,
     actions: []const []const u8,
     steps: []const protocol.Step,
+    screenshot: protocol.Screenshot,
+    ignored_rules: []const []const u8,
     origin: protocol.Origin,
     canvas: []const protocol.Setting,
     args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
@@ -142,6 +149,8 @@ fn fileEntries(comptime Project: type, comptime File: type) []const Entry {
             .tags = checkedTags(meta.tags ++ value.tags),
             .actions = value.actions orelse meta.actions,
             .steps = value.steps,
+            .screenshot = value.screenshot,
+            .ignored_rules = meta.ignored_rules ++ value.ignored_rules,
             .origin = .{ .file = @typeName(File), .declaration = decl.name, .args = @typeName(@TypeOf(value.args)) },
             .canvas = canvasSettings(meta.canvas, value.canvas),
             .args = &struct {
