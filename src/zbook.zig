@@ -15,6 +15,7 @@ pub const Entry = story.Entry;
 pub const index = story.index;
 
 test {
+    _ = @import("args.zig");
     _ = html;
     _ = story;
     _ = protocol;

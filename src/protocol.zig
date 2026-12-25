@@ -5,23 +5,51 @@
 //! `hello`. See docs/protocol.md.
 const std = @import("std");
 
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 pub const max_frame = 16 * 1024 * 1024;
 
 pub const Request = union(enum) {
     hello: struct { version: u32 },
     list: struct {},
-    render: struct { id: []const u8 },
+    render: struct { id: []const u8, args: []const Setting = &.{} },
 };
 
 pub const Response = union(enum) {
     hello: struct { version: u32 },
-    stories: []const StoryInfo,
-    html: []const u8,
+    index: struct { stories: []const StoryInfo },
+    rendered: struct {
+        html: []const u8,
+        /// Settings the story did not use.
+        refused: []const Refusal = &.{},
+    },
     failure: Failure,
 };
 
-pub const StoryInfo = struct { id: []const u8, title: []const u8, name: []const u8 };
+pub const StoryInfo = struct {
+    id: []const u8,
+    title: []const u8,
+    name: []const u8,
+    args: []const Arg = &.{},
+};
+
+/// One argument of a story, with the value the story gives it.
+pub const Arg = struct {
+    name: []const u8,
+    type: Type,
+    /// Whether it can have no value, which is written as null.
+    optional: bool = false,
+    value: ?[]const u8 = null,
+    /// For `choice`: every value it can have.
+    options: []const []const u8 = &.{},
+    /// For `unsupported`: what it is instead.
+    note: []const u8 = "",
+
+    pub const Type = enum { boolean, integer, number, text, choice, unsupported };
+};
+
+pub const Setting = struct { name: []const u8, value: ?[]const u8 };
+
+pub const Refusal = struct { name: []const u8, reason: []const u8 };
 
 pub const Failure = struct {
     code: Code,
@@ -73,8 +101,8 @@ test "messages survive a round trip" {
     const nasty = "<p>\"\\\n\u{1F600}\x00</p>\xff";
     const sent = [_]Response{
         .{ .hello = .{ .version = 7 } },
-        .{ .stories = &.{.{ .id = "a--b", .title = "A", .name = "B" }} },
-        .{ .html = nasty },
+        .{ .index = .{ .stories = &.{.{ .id = "a--b", .title = "A", .name = "B", .args = &.{.{ .name = "x", .type = .choice, .options = &.{"y"} }} }} } },
+        .{ .rendered = .{ .html = nasty, .refused = &.{.{ .name = "x", .reason = "y" }} } },
         .{ .failure = .{ .code = .unknown_story, .message = "no" } },
     };
     var bytes: std.ArrayList(u8) = .empty;

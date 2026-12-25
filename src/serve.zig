@@ -46,8 +46,13 @@ fn respond(arena: std.mem.Allocator, entries: []const story.Entry, request: prot
         .hello => unreachable,
         .list => {
             const infos = try arena.alloc(protocol.StoryInfo, entries.len);
-            for (infos, entries) |*info, entry| info.* = .{ .id = entry.id, .title = entry.title, .name = entry.name };
-            return .{ .stories = infos };
+            for (infos, entries) |*info, entry| info.* = .{
+                .id = entry.id,
+                .title = entry.title,
+                .name = entry.name,
+                .args = try entry.args(arena),
+            };
+            return .{ .index = .{ .stories = infos } };
         },
         .render => |render| {
             const entry = for (entries) |entry| {
@@ -55,9 +60,10 @@ fn respond(arena: std.mem.Allocator, entries: []const story.Entry, request: prot
             } else return failure(.unknown_story, "there is no story with this id");
             var html: std.Io.Writer.Allocating = .init(arena);
             var h: Html = .init(&html.writer);
-            entry.render(&h) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the story returned error.{t}", .{e}));
+            var refused: std.ArrayList(protocol.Refusal) = .empty;
+            entry.render(&h, .{ .arena = arena, .settings = render.args, .refused = &refused }) catch |e| return failure(.render_failed, try std.fmt.allocPrint(arena, "the story returned error.{t}", .{e}));
             h.finish() catch return failure(.render_failed, try std.fmt.allocPrint(arena, "<{s}> was never closed", .{h.stack[h.depth - 1]}));
-            return .{ .html = html.written() };
+            return .{ .rendered = .{ .html = html.written(), .refused = refused.items } };
         },
     }
 }
@@ -70,12 +76,12 @@ const testing = std.testing;
 
 const sample = struct {
     pub const meta: story.Meta = .{ .title = "Sample" };
-    const Args = struct {};
+    const Args = struct { word: []const u8 = "hi" };
     pub const good: story.Story(Args) = .{ .args = .{} };
     pub const bad: story.Story(Args) = .{ .args = .{}, .render = fails };
     pub const open: story.Story(Args) = .{ .args = .{}, .render = leavesOpen };
-    pub fn render(h: *Html, _: Args) !void {
-        try h.element("p", .{}, "hi");
+    pub fn render(h: *Html, args: Args) !void {
+        try h.element("p", .{}, args.word);
     }
     fn fails(_: *Html, _: Args) !void {
         return error.Broken;
@@ -107,13 +113,17 @@ test "lists and renders stories; a failing story does not stop the next one" {
         .{ .render = .{ .id = "sample--open" } },
         .{ .render = .{ .id = "nope" } },
         .{ .render = .{ .id = "sample--good" } },
+        .{ .render = .{ .id = "sample--good", .args = &.{ .{ .name = "word", .value = "<" }, .{ .name = "no", .value = "x" } } } },
     });
-    try testing.expectEqual(6, replies.len);
-    try testing.expectEqual(3, replies[1].stories.len);
+    try testing.expectEqual(7, replies.len);
+    try testing.expectEqual(3, replies[1].index.stories.len);
     try testing.expectEqualStrings("the story returned error.Broken", replies[2].failure.message);
     try testing.expectEqualStrings("<div> was never closed", replies[3].failure.message);
     try testing.expectEqual(.unknown_story, replies[4].failure.code);
-    try testing.expectEqualStrings("<p>hi</p>", replies[5].html);
+    try testing.expectEqualStrings("hi", replies[1].index.stories[0].args[0].value.?);
+    try testing.expectEqualStrings("<p>hi</p>", replies[5].rendered.html);
+    try testing.expectEqualStrings("<p>&lt;</p>", replies[6].rendered.html);
+    try testing.expectEqualStrings("no", replies[6].rendered.refused[0].name);
 }
 
 test "a version mismatch is explained and blocks other requests" {

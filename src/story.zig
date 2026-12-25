@@ -1,6 +1,8 @@
 //! Finds the stories declared in story files and gives each one an id, at compile time.
 const std = @import("std");
 const Html = @import("html.zig").Html;
+const args_of = @import("args.zig");
+const protocol = @import("protocol.zig");
 
 /// Describes the component a story file is about, as `pub const meta: zbook.Meta`.
 pub const Meta = struct {
@@ -26,7 +28,15 @@ pub const Entry = struct {
     id: []const u8,
     title: []const u8,
     name: []const u8,
-    render: *const fn (*Html) anyerror!void,
+    args: *const fn (std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg,
+    render: *const fn (*Html, Changes) anyerror!void,
+};
+
+/// What to change about a story's arguments, and where to say what could not be.
+pub const Changes = struct {
+    arena: std.mem.Allocator,
+    settings: []const protocol.Setting = &.{},
+    refused: *std.ArrayList(protocol.Refusal),
 };
 
 /// Lists every public `Story` in `files`, a tuple of imported story files, in the order declared.
@@ -59,6 +69,11 @@ fn fileEntries(comptime File: type) []const Entry {
             .id = component ++ "--" ++ own,
             .title = meta.title,
             .name = value.name orelse words(decl.name),
+            .args = &struct {
+                fn describe(arena: std.mem.Allocator) error{OutOfMemory}![]const protocol.Arg {
+                    return args_of.describe(arena, value.args);
+                }
+            }.describe,
             .render = renderer(File, decl.name),
         }};
     }
@@ -70,13 +85,14 @@ fn isStory(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @hasDecl(T, "StoryArgs") and T == Story(T.StoryArgs);
 }
 
-fn renderer(comptime File: type, comptime name: []const u8) *const fn (*Html) anyerror!void {
+fn renderer(comptime File: type, comptime name: []const u8) *const fn (*Html, Changes) anyerror!void {
     const story = @field(File, name);
     if (story.render == null and !@hasDecl(File, "render"))
         @compileError(@typeName(File) ++ ": \"" ++ name ++ "\" has nothing to render; add `pub fn render(h: *zbook.Html, args: Args) !void`");
     return &struct {
-        fn call(h: *Html) anyerror!void {
-            return if (comptime story.render) |own| own(h, story.args) else File.render(h, story.args);
+        fn call(h: *Html, changes: Changes) anyerror!void {
+            const args = try args_of.apply(changes.arena, story.args, changes.settings, changes.refused);
+            return if (comptime story.render) |own| own(h, args) else File.render(h, args);
         }
     }.call;
 }
@@ -153,7 +169,8 @@ test "a story renders with its args, or its own render function" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     var h: Html = .init(&out.writer);
-    for (index(.{button})) |entry| try entry.render(&h);
+    var refused: std.ArrayList(protocol.Refusal) = .empty;
+    for (index(.{button})) |entry| try entry.render(&h, .{ .arena = testing.allocator, .refused = &refused });
     try testing.expectEqualStrings("<b>Go</b><i>Long</i><b>Go</b>", out.written());
 }
 

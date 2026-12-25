@@ -7,6 +7,7 @@ const manager = @import("manager.zig");
 const Renderer = @import("Renderer.zig");
 const Workshop = @import("Workshop.zig");
 const project = @import("project.zig");
+const View = @import("view.zig").View;
 const StoryInfo = zbook.protocol.StoryInfo;
 
 pub const Reply = struct {
@@ -17,7 +18,7 @@ pub const Reply = struct {
     location: ?[]const u8 = null,
 };
 
-const manager_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const manager_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 /// A story may run its own scripts, but only zbook may frame it.
 const preview_policy = "frame-ancestors 'self'";
 
@@ -27,7 +28,7 @@ pub const Site = struct {
     session: u32 = 0,
 
     /// The reply lives in `arena`. `host` is the request's Host header.
-    pub fn respond(site: Site, arena: std.mem.Allocator, method: bolt.Method, path: []const u8, host: ?[]const u8) error{OutOfMemory}!Reply {
+    pub fn respond(site: Site, arena: std.mem.Allocator, method: bolt.Method, path: []const u8, query: []const u8, host: ?[]const u8) error{OutOfMemory}!Reply {
         // Stops other websites from reaching this server through a DNS name they control.
         if (!isLocal(host orelse "")) return plain(403, "zbook answers only to localhost\n");
         if (method != .GET and method != .HEAD) return plain(405, "Method not allowed\n");
@@ -39,49 +40,57 @@ pub const Site = struct {
         }) |file| if (std.mem.eql(u8, path, "/_zbook/" ++ file[0]))
             return .{ .content_type = file[1] ++ "; charset=utf-8", .body = @embedFile(file[0]) };
 
-        const view = try site.workshop.view(arena);
-        defer site.workshop.release(view);
-        const revision = try std.fmt.allocPrint(arena, "{x}-{d}", .{ site.session, view.revision });
+        const now = try site.workshop.view(arena);
+        defer site.workshop.release(now);
+        const revision = try std.fmt.allocPrint(arena, "{x}-{d}", .{ site.session, now.revision });
         if (std.mem.eql(u8, path, "/_zbook/revision")) return plain(200, revision);
 
-        const stories = if (view.build) |b| b.stories else &.{};
-        var page: manager.Page = .{ .stories = stories, .revision = revision };
+        const stories = if (now.build) |b| b.stories else &.{};
+        const view = try View.parse(arena, query);
+        var page: manager.Page = .{ .arena = arena, .stories = stories, .revision = revision };
         if (std.mem.eql(u8, path, "/")) {
             if (stories.len > 0) return .{ .status = 302, .location = try std.fmt.allocPrint(arena, "/story/{s}", .{stories[0].id}) };
-            page.content = if (view.problem) |p| .{ .problem = p } else .empty;
+            page.content = if (now.problem) |p| .{ .problem = p } else .empty;
             return managerPage(arena, 200, page);
         }
         if (std.mem.cutPrefix(u8, path, "/story/")) |id| {
             // These pages wait for the story, so a link keeps working once the build does.
-            if (find(stories, id)) |s| page.content = .{ .story = s } else if (view.build == null) page.content = .{ .problem = view.problem orelse "" };
+            if (find(stories, id)) |s| {
+                page.view = try view.changes(arena, s);
+                page.content = .{ .story = s };
+                // A form without a script sends every argument. The address keeps only the changed ones.
+                const link = try std.fmt.allocPrint(arena, "/story/{s}{f}", .{ s.id, page.view });
+                const same = std.mem.eql(u8, query, std.mem.trimStart(u8, link["/story/".len + s.id.len ..], "?"));
+                if (!same and link.len <= max_location) return .{ .status = 302, .location = link };
+            } else if (now.build == null) page.content = .{ .problem = now.problem orelse "" };
             return managerPage(arena, if (page.content == .missing) 404 else 200, page);
         }
-        if (std.mem.cutPrefix(u8, path, "/preview/")) |id| return site.preview(arena, view, revision, id);
+        if (std.mem.cutPrefix(u8, path, "/preview/")) |id| return preview(arena, now, view, revision, id);
         return plain(404, "Not found\n");
     }
 
-    fn preview(_: Site, arena: std.mem.Allocator, view: Workshop.View, revision: []const u8, id: []const u8) error{OutOfMemory}!Reply {
+    fn preview(arena: std.mem.Allocator, now: Workshop.View, view: View, revision: []const u8, id: []const u8) error{OutOfMemory}!Reply {
         var page: Preview = .{ .revision = revision };
-        const stale: ?Notice = if (view.problem) |p| .{ .heading = "The stories did not build", .detail = p } else null;
-        const build = view.build orelse {
-            page.notice = stale;
+        const stale: ?Notice = if (now.problem) |p| .{ .heading = "The stories did not build", .detail = p } else null;
+        const build = now.build orelse {
+            page.notices = if (stale) |n| &.{n} else &.{};
             return page.reply(arena, 500);
         };
         const s = find(build.stories, id) orelse {
-            page.notice = stale orelse .{ .heading = "There is no story with this link" };
+            page.notices = &.{stale orelse .{ .heading = "There is no story with this link" }};
             return page.reply(arena, 404);
         };
         page.title = try std.fmt.allocPrint(arena, "{s} / {s}", .{ s.title, s.name });
         var failed: Notice = .{ .heading = "This story did not render" };
-        switch (try build.renderer.ask(arena, .{ .render = .{ .id = id } })) {
+        switch (try build.renderer.ask(arena, .{ .render = .{ .id = id, .args = view.args } })) {
             .answer => |answer| switch (answer) {
-                .html => |html| {
-                    page.html = html;
-                    if (stale) |n| {
-                        page.notice = n;
-                        page.notice.?.text = "This is the last version that did.";
-                        page.notice.?.over_story = true;
-                    }
+                .rendered => |rendered| {
+                    page.html = rendered.html;
+                    page.over_story = true;
+                    var notices: std.ArrayList(Notice) = .empty;
+                    if (stale) |n| try notices.append(arena, .{ .heading = n.heading, .text = "This is the last version that did.", .detail = n.detail });
+                    if (rendered.refused.len > 0) try notices.append(arena, try refusals(arena, rendered.refused));
+                    page.notices = notices.items;
                     return page.reply(arena, 200);
                 },
                 .failure => |f| failed.text = f.message,
@@ -92,10 +101,19 @@ pub const Site = struct {
                 failed.detail = try project.sourcePaths(arena, p.output);
             },
         }
-        page.notice = failed;
+        page.notices = &.{failed};
         return page.reply(arena, 500);
     }
 };
+
+/// Longer addresses do not fit into bolt's response head.
+const max_location = 8 * 1024;
+
+fn refusals(arena: std.mem.Allocator, refused: []const zbook.protocol.Refusal) error{OutOfMemory}!Notice {
+    var lines: std.ArrayList(u8) = .empty;
+    for (refused) |r| try lines.print(arena, "{s}: {s}\n", .{ r.name, r.reason });
+    return .{ .heading = "Some arguments in the address were not used", .text = "The story's own values are shown instead.", .detail = lines.items };
+}
 
 fn find(stories: []const StoryInfo, id: []const u8) ?StoryInfo {
     for (stories) |s| if (std.mem.eql(u8, s.id, id)) return s;
@@ -113,14 +131,15 @@ const Notice = struct {
     text: []const u8 = "",
     /// Shown as it is, such as compiler output.
     detail: []const u8 = "",
-    over_story: bool = false,
 };
 
 const Preview = struct {
     title: []const u8 = "zbook",
     revision: []const u8,
     html: []const u8 = "",
-    notice: ?Notice = null,
+    notices: []const Notice = &.{},
+    /// Whether there is a story under the notices.
+    over_story: bool = false,
 
     fn reply(p: Preview, arena: std.mem.Allocator, status: u16) error{OutOfMemory}!Reply {
         var out: std.Io.Writer.Allocating = .init(arena);
@@ -140,21 +159,25 @@ const Preview = struct {
         try h.close("head");
         try h.open("body", .{});
         try h.markup(zbook.raw(p.html));
-        if (p.notice) |n| try writeNotice(&h, n);
+        if (p.notices.len > 0) try p.writeNotices(&h);
         try h.close("body");
         try h.close("html");
     }
 
-    /// The shadow root keeps the story's styles out of the notice, and the other way around.
-    fn writeNotice(h: *zbook.Html, n: Notice) zbook.Html.Error!void {
+    /// The shadow root keeps the story's styles out of the notices, and the other way around.
+    fn writeNotices(p: Preview, h: *zbook.Html) zbook.Html.Error!void {
         try h.open("zbook-notice", .{});
         try h.open("template", .{ .shadowrootmode = "open" });
         try h.open("link", .{ .rel = "stylesheet", .href = "/_zbook/notice.css" });
-        try h.open("details", .{ .role = "alert", .open = true, .class = if (n.over_story) "over" else "alone" });
-        try h.element("summary", .{}, n.heading);
-        if (n.text.len > 0) try h.element("p", .{}, n.text);
-        if (n.detail.len > 0) try h.element("pre", .{ .tabindex = 0 }, n.detail);
-        try h.close("details");
+        try h.open("div", .{ .role = "alert", .class = if (p.over_story) "over" else null });
+        for (p.notices) |n| {
+            try h.open("details", .{ .open = true });
+            try h.element("summary", .{}, n.heading);
+            if (n.text.len > 0) try h.element("p", .{}, n.text);
+            if (n.detail.len > 0) try h.element("pre", .{ .tabindex = 0 }, n.detail);
+            try h.close("details");
+        }
+        try h.close("div");
         try h.close("template");
         try h.close("zbook-notice");
     }
@@ -220,7 +243,7 @@ fn handle(req: *const bolt.Request, resp: *bolt.Response) void {
         // Bolt cannot send large bodies over cleartext HTTP/2. Browsers never use it.
         plain(421, "zbook serves HTTP/1.1\n")
     else
-        current.site.respond(arena.allocator(), req.method, req.path(), req.header("host")) catch plain(500, "Out of memory\n");
+        current.site.respond(arena.allocator(), req.method, req.path(), req.query() orelse "", req.header("host")) catch plain(500, "Out of memory\n");
     resp.status = reply.status;
     resp.body = reply.body;
     for ([_]?bolt.Header{
@@ -258,27 +281,41 @@ test "routes" {
     const site: Site = .{ .workshop = &workshop };
     const local = "localhost:6006";
 
-    const home = try site.respond(arena, .GET, "/", local);
+    const home = try site.respond(arena, .GET, "/", "", local);
     try testing.expectEqual(302, home.status);
     try testing.expectEqualStrings("/story/misbehaving--fine", home.location.?);
 
-    const fine = try site.respond(arena, .GET, "/preview/misbehaving--fine", "127.0.0.1:6006");
+    const fine = try site.respond(arena, .GET, "/preview/misbehaving--fine", "", "127.0.0.1:6006");
     try testing.expectEqual(200, fine.status);
     try testing.expect(std.mem.indexOf(u8, fine.body, "<body><p>fine</p></body>") != null);
 
-    const crash = try site.respond(arena, .GET, "/preview/misbehaving--exits", local);
+    const crash = try site.respond(arena, .GET, "/preview/misbehaving--exits", "", local);
     try testing.expectEqual(500, crash.status);
     try testing.expect(std.mem.indexOf(u8, crash.body, "did not render") != null);
     try testing.expect(std.mem.indexOf(u8, crash.body, "<Exits>") == null);
 
-    const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", local);
+    // Only what differs from the story stays in the address, and that address is final.
+    const shown = "misbehaving--echo";
+    const redirect = try site.respond(arena, .GET, "/story/" ++ shown, "arg.word=a%26b&arg.count=1&null.note=1", local);
+    try testing.expectEqualStrings("/story/" ++ shown ++ "?arg.word=a%26b", redirect.location.?);
+    const page = try site.respond(arena, .GET, "/story/" ++ shown, "arg.word=a%26b", local);
+    try testing.expectEqual(200, page.status);
+    try testing.expect(std.mem.indexOf(u8, page.body, "src=\"/preview/" ++ shown ++ "?arg.word=a%26b\"") != null);
+    const echoed = try site.respond(arena, .GET, "/preview/" ++ shown, "arg.word=a%26b&arg.count=many", local);
+    try testing.expectEqual(200, echoed.status);
+    try testing.expect(std.mem.indexOf(u8, echoed.body, "<p>a&amp;b 1</p>") != null);
+    try testing.expect(std.mem.indexOf(u8, echoed.body, "count: expected a whole number from 0 to 255") != null);
+    const long = try site.respond(arena, .GET, "/story/" ++ shown, "arg.count=1&arg.word=" ++ "a" ** max_location, local);
+    try testing.expectEqual(200, long.status);
+
+    const panic = try site.respond(arena, .GET, "/preview/misbehaving--panics", "", local);
     try testing.expect(std.mem.indexOf(u8, panic.body, "the story panicked") != null);
 
     for ([_][]const u8{ "/nope", "/story/", "/story/nope", "/preview/nope", "/preview/../x", "/_zbook/server.zig" }) |path|
-        try testing.expectEqual(404, (try site.respond(arena, .GET, path, local)).status);
-    try testing.expectEqual(405, (try site.respond(arena, .POST, "/", local)).status);
+        try testing.expectEqual(404, (try site.respond(arena, .GET, path, "", local)).status);
+    try testing.expectEqual(405, (try site.respond(arena, .POST, "/", "", local)).status);
     for ([_]?[]const u8{ null, "evil.example", "evil.example:6006", "localhost.evil.example" }) |host|
-        try testing.expectEqual(403, (try site.respond(arena, .GET, "/", host)).status);
+        try testing.expectEqual(403, (try site.respond(arena, .GET, "/", "", host)).status);
 }
 
 test "a failed build covers the last good one, and pages can tell that something changed" {
@@ -296,19 +333,19 @@ test "a failed build covers the last good one, and pages can tell that something
     // Nothing has ever built: every page says why, and none claims that the story does not exist.
     try workshop.fail("a.zig:1:1: error: <no>");
     for ([_][]const u8{ "/", "/story/" ++ story, "/preview/" ++ story }) |path| {
-        const reply = try site.respond(arena, .GET, path, host);
+        const reply = try site.respond(arena, .GET, path, "", host);
         try testing.expect(reply.status != 404);
         try testing.expect(std.mem.indexOf(u8, reply.body, "a.zig:1:1: error: &lt;no&gt;") != null);
         try testing.expect(std.mem.indexOf(u8, reply.body, "/_zbook/live.js") != null);
     }
 
-    const before = try site.respond(arena, .GET, "/_zbook/revision", host);
+    const before = try site.respond(arena, .GET, "/_zbook/revision", "", host);
     try workshop.load(@import("test_options").renderer_fixture);
-    const after = try site.respond(arena, .GET, "/_zbook/revision", host);
+    const after = try site.respond(arena, .GET, "/_zbook/revision", "", host);
     try testing.expect(!std.mem.eql(u8, before.body, after.body));
 
     try workshop.fail("b.zig:1:1: error: later");
-    const covered = try site.respond(arena, .GET, "/preview/" ++ story, host);
+    const covered = try site.respond(arena, .GET, "/preview/" ++ story, "", host);
     try testing.expectEqual(200, covered.status);
     try testing.expect(std.mem.indexOf(u8, covered.body, "<p>fine</p>") != null);
     try testing.expect(std.mem.indexOf(u8, covered.body, "b.zig:1:1") != null);

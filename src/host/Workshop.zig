@@ -73,7 +73,7 @@ pub fn load(w: *Workshop, program: []const u8) !void {
     cwd.copyFile(program, cwd, copy, w.io, .{}) catch return w.fail(Renderer.explain(error.CannotStart));
 
     const listed = switch (try new.renderer.ask(arena, .{ .list = .{} })) {
-        .answer => |answer| if (answer == .stories) answer.stories else return w.fail(Renderer.explain(error.BadAnswer)),
+        .answer => |answer| if (answer == .index) answer.index.stories else return w.fail(Renderer.explain(error.BadAnswer)),
         .problem => |p| return w.fail(try std.fmt.allocPrint(arena, "{s}\n{s}", .{ Renderer.explain(p.cause), p.output })),
     };
     const stories = try arena.dupe(protocol.StoryInfo, listed);
@@ -146,7 +146,7 @@ test "a new build replaces the old one, and a bad one does not" {
     const second = try w.view(arena);
     try testing.expect(first.build != second.build);
     for ([_]View{ first, second }) |v|
-        try testing.expect((try v.build.?.renderer.ask(arena, .{ .render = .{ .id = "misbehaving--fine" } })).answer == .html);
+        try testing.expect((try v.build.?.renderer.ask(arena, .{ .render = .{ .id = "misbehaving--fine" } })).answer == .rendered);
     const old = try arena.dupe(u8, first.build.?.renderer.argv[0]);
     w.release(first);
     try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, old, .{}));

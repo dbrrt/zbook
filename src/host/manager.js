@@ -3,7 +3,8 @@
 {
   const load = async (url) => {
     const response = await fetch(url);
-    return new DOMParser().parseFromString(await response.text(), "text/html");
+    const next = new DOMParser().parseFromString(await response.text(), "text/html");
+    return { next, address: response.url };
   };
 
   const groups = (root) => {
@@ -16,6 +17,14 @@
     return found;
   };
 
+  const swap = (next, selector) => {
+    const old = document.querySelector(selector);
+    const now = next.querySelector(selector);
+    if (old && now) old.replaceWith(now);
+    else if (old) old.remove();
+    else if (now) document.querySelector("main").append(now);
+  };
+
   const show = (next) => {
     const before = groups(document);
     for (const [name, group] of groups(next)) if (before.has(name)) group.open = before.get(name).open;
@@ -23,7 +32,7 @@
     const top = nav.scrollTop;
     nav.replaceChildren(...next.querySelector("nav").childNodes);
     nav.scrollTop = top;
-    document.querySelector("header").replaceWith(next.querySelector("header"));
+    swap(next, "main > header");
     document.title = next.title;
     const live = "script[data-revision]";
     document.querySelector(live).dataset.revision = next.querySelector(live).dataset.revision;
@@ -32,10 +41,40 @@
   document.addEventListener("zbook:changed", (event) => {
     if (!document.querySelector("iframe")) return; // Nothing to keep, so reload.
     event.preventDefault();
-    load(location.href).then((next) => {
+    load(location.href).then(({ next }) => {
+      if (!next.querySelector("iframe")) return location.reload();
       // The preview reloads itself.
-      if (next.querySelector("iframe")) show(next);
-      else location.reload();
+      show(next);
+      const focused = document.activeElement?.id;
+      swap(next, ".controls");
+      if (focused) document.getElementById(focused)?.focus();
     }, () => {});
+  });
+
+  let timer;
+  let newest = 0;
+  const send = async (form) => {
+    const turn = ++newest;
+    const { next, address } = await load(form.action + "?" + new URLSearchParams(new FormData(form)));
+    const frame = document.querySelector("iframe");
+    if (turn !== newest || !frame || !next.querySelector("iframe")) return;
+    history.replaceState(null, "", address);
+    show(next);
+    swap(next, ".controls > header");
+    const { scrollX, scrollY } = frame.contentWindow;
+    frame.addEventListener("load", () => frame.contentWindow.scrollTo(scrollX, scrollY), { once: true });
+    frame.contentWindow.location.replace(next.querySelector("iframe").getAttribute("src"));
+  };
+
+  document.addEventListener("input", ({ target }) => {
+    const form = target.closest(".controls");
+    if (!form) return;
+    // Giving an argument a value means that it has one.
+    if (target.name.startsWith("arg.")) {
+      const none = form.elements["null." + target.name.slice(4)];
+      if (none) none.checked = false;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => send(form).catch(() => {}), 80);
   });
 }

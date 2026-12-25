@@ -15,6 +15,18 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 h1 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 header a { color: var(--accent); white-space: nowrap; }
 iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
+.controls { flex: none; max-height: 45%; overflow: auto; border-top: 1px solid var(--line); }
+.controls header { position: sticky; top: 0; justify-content: start; background: light-dark(#fff, #131417); }
+.controls button { margin-left: auto; }
+@media (scripting: enabled) { .controls button { display: none; } }
+h2 { margin: 0; font-size: 14px; }
+.control { display: grid; grid-template-columns: minmax(80px, 200px) minmax(0, 1fr); gap: 16px; align-items: start; padding: 6px 16px; }
+.control > :first-child { padding: 4px 0; overflow-wrap: anywhere; }
+.value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 30px; }
+.value > :is(textarea, select, [type=number]) { width: 100%; max-width: 420px; padding: 4px 8px; border: 1px solid light-dark(#80868b, #80868b); border-radius: 6px; font: inherit; color: inherit; background: light-dark(#fff, #1b1d21); }
+textarea { field-sizing: content; max-height: 200px; resize: vertical; }
+.none { display: flex; align-items: center; gap: 6px; }
+.note { padding: 4px 0; opacity: .75; overflow-wrap: anywhere; }
 .empty { margin: auto; padding: 24px; }
 .problem { padding: 24px; overflow: auto; }
 .problem h1 { font-size: 18px; }

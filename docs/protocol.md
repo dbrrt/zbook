@@ -1,4 +1,4 @@
-# Render protocol, version 1
+# Render protocol, version 2
 
 zbook does not run stories itself. It starts a **renderer**, a program that knows some stories, and
 talks to it over the renderer's standard input and output. `zbook.serve` is the renderer for Zig
@@ -14,12 +14,29 @@ Each message is an object with one field, which names the message.
 
 | Request | Answer |
 |---------|--------|
-| `{"hello":{"version":1}}` | `{"hello":{"version":1}}` |
-| `{"list":{}}` | `{"stories":[{"id":"forms-button--primary","title":"Forms/Button","name":"Primary"}]}` |
-| `{"render":{"id":"forms-button--primary"}}` | `{"html":"<button>Save</button>"}` |
+| `{"hello":{"version":2}}` | `{"hello":{"version":2}}` |
+| `{"list":{}}` | `{"index":{"stories":[{"id":"forms-button--primary","title":"Forms/Button","name":"Primary","args":[]}]}}` |
+| `{"render":{"id":"forms-button--primary","args":[]}}` | `{"rendered":{"html":"<button>Save</button>","refused":[]}}` |
 
 `hello` is always first. `html` is the content of the page's body and must already be escaped. An `id`
-contains only lowercase letters, digits, and hyphens, and is unique.
+contains only lowercase letters, digits, and hyphens, and is unique. Empty lists can be left out.
+
+## Arguments
+
+`args` in the index describes what a person can change about a story:
+
+```json
+{"name":"size","type":"choice","optional":false,"value":"small","options":["small","large"]}
+```
+
+`type` is `boolean`, `integer`, `number`, `text`, `choice`, or `unsupported`. Only `choice` has `options`.
+`unsupported` has a `note` instead, which names the real type. Values are always text, such as `"true"` or
+`"12"`; an `optional` argument without a value has `null`. A field of a nested object is one argument with a
+dotted name, such as `author.name`.
+
+`args` in a render request holds only what to change, as `{"name":"size","value":"large"}`. A renderer uses
+the story's own value for anything it cannot use, and says so in `refused`, as
+`{"name":"size","reason":"expected one of: small, large"}`.
 
 Any request can be answered with a failure, after which the renderer keeps running:
 

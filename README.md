@@ -4,7 +4,7 @@ A workshop for building components on their own, like Storybook, with a server w
 renders every story to HTML. Requires Zig 0.16 on Linux or macOS.
 
 **Status:** early. You can browse and preview stories written in Zig, and the browser follows as you save.
-There are no controls, docs, or tests yet. JavaScript frameworks are planned.
+There are no docs or tests yet. JavaScript frameworks are planned.
 It has been tried on Linux only so far.
 
 ## Try it
@@ -54,6 +54,14 @@ pub const manyUnread: Story = .{ .args = .{ .label = "Inbox", .count = 120 } };
 
 These appear as "Empty" and "Many unread" under Status, Badge. Each has a permanent link, such as
 `/story/status-badge--many-unread`. Two stories with the same link are a compile error.
+
+### Controls
+
+zbook shows a control for each field of `Args`: booleans, integers, floats, enums, text, optionals of
+these, and structs of these. The address keeps what you change, so a copied link shows the same thing:
+`/story/status-badge--empty?arg.count=3`. A value that does not fit is reported and not used.
+
+### Safety
 
 Text and attributes are escaped. `javascript:` links are blocked, and attributes that hold code, such as
 `onclick`, accept only `zbook.raw(...)`.

@@ -3,11 +3,17 @@ const std = @import("std");
 const zbook = @import("zbook");
 const StoryInfo = zbook.protocol.StoryInfo;
 const Html = zbook.Html;
+const View = @import("view.zig").View;
+
+pub const Error = Html.Error || error{OutOfMemory};
 
 pub const Page = struct {
+    arena: std.mem.Allocator,
     /// In the order of `lessThan`.
     stories: []const StoryInfo,
     revision: []const u8,
+    /// Only what differs from the story.
+    view: View = .{},
     content: Content = .missing,
 
     pub const Content = union(enum) {
@@ -21,7 +27,7 @@ pub const Page = struct {
     };
 };
 
-pub fn write(out: *std.Io.Writer, page: Page) Html.Error!void {
+pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     const selected = if (page.content == .story) page.content.story else null;
     var h: Html = .init(out);
     try out.writeAll("<!doctype html>");
@@ -42,14 +48,13 @@ pub fn write(out: *std.Io.Writer, page: Page) Html.Error!void {
 
     try h.open("nav", .{ .@"aria-label" = "Stories" });
     try h.element("strong", .{ .class = "brand" }, "zbook");
-    try sidebar(&h, page.stories, selected);
+    try sidebar(&h, page, selected);
     try h.close("nav");
 
     try h.open("main", .{});
     switch (page.content) {
         .story => |s| {
-            var buffer: [max_link]u8 = undefined;
-            const preview = try link(&buffer, "/preview/", s.id);
+            const preview = try std.fmt.allocPrint(page.arena, "/preview/{s}{f}", .{ s.id, page.view });
             try h.open("header", .{});
             try h.open("h1", .{});
             try h.print("{s} / {s}", .{ s.title, s.name });
@@ -60,6 +65,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Html.Error!void {
             try h.close("header");
             try h.open("iframe", .{ .title = "Preview", .src = preview });
             try h.close("iframe");
+            if (s.args.len > 0) try controls(&h, page, s);
         },
         .missing => try h.element("p", .{ .class = "empty" }, "There is no story with this link. It may have been renamed."),
         .empty => try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig."),
@@ -76,6 +82,79 @@ pub fn write(out: *std.Io.Writer, page: Page) Html.Error!void {
     try h.finish();
 }
 
+/// A form that works by itself: sending it opens the story's address with the new arguments.
+fn controls(h: *Html, page: Page, s: StoryInfo) Error!void {
+    const action = try std.fmt.allocPrint(page.arena, "/story/{s}", .{s.id});
+    try h.open("form", .{ .class = "controls", .action = action, .@"aria-label" = "Arguments" });
+    try h.open("header", .{});
+    try h.element("h2", .{}, "Arguments");
+    if (page.view.args.len > 0) try h.element("a", .{ .href = action }, "Reset");
+    try h.element("button", .{}, "Apply");
+    try h.close("header");
+    for (s.args, 0..) |arg, i| {
+        const setting = page.view.arg(arg.name);
+        const value = if (setting) |x| x.value else arg.value;
+        const id = try std.fmt.allocPrint(page.arena, "arg-{d}", .{i});
+        const name = try std.fmt.allocPrint(page.arena, "arg.{s}", .{arg.name});
+        try h.open("div", .{ .class = "control" });
+        if (arg.type == .unsupported) {
+            try h.element("span", .{}, arg.name);
+            try h.open("span", .{ .class = "note" });
+            try h.print("Set in the story only. There is no control for {s}.", .{arg.note});
+            try h.close("span");
+            try h.close("div");
+            continue;
+        }
+        try h.element("label", .{ .@"for" = id }, arg.name);
+        try h.open("span", .{ .class = "value" });
+        try control(h, arg, id, name, value);
+        if (arg.optional) {
+            try h.open("label", .{ .class = "none" });
+            try h.open("input", .{ .type = "checkbox", .name = try std.fmt.allocPrint(page.arena, "null.{s}", .{arg.name}), .value = 1, .checked = value == null });
+            try h.text("No value");
+            try h.close("label");
+        }
+        try h.close("span");
+        try h.close("div");
+    }
+    try h.close("form");
+}
+
+fn control(h: *Html, arg: zbook.protocol.Arg, id: []const u8, name: []const u8, value: ?[]const u8) Html.Error!void {
+    const text = value orelse "";
+    switch (arg.type) {
+        .unsupported => unreachable,
+        .boolean => {
+            // An unchecked box sends nothing, so the field before it says false. The last one counts.
+            try h.open("input", .{ .type = "hidden", .name = name, .value = "false" });
+            try h.open("input", .{ .type = "checkbox", .id = id, .name = name, .value = "true", .checked = std.mem.eql(u8, text, "true") });
+        },
+        .integer, .number => try h.open("input", .{
+            .type = "number",
+            .step = if (arg.type == .number) "any" else "1",
+            .id = id,
+            .name = name,
+            .value = text,
+        }),
+        .text => {
+            try h.open("textarea", .{ .id = id, .name = name, .rows = 1 });
+            // Browsers drop the first newline.
+            try h.text("\n");
+            try h.text(text);
+            try h.close("textarea");
+        },
+        .choice => {
+            const known = for (arg.options) |option| {
+                if (std.mem.eql(u8, option, text)) break true;
+            } else false;
+            const chosen = if (known) text else arg.value orelse "";
+            try h.open("select", .{ .id = id, .name = name });
+            for (arg.options) |option| try h.element("option", .{ .selected = std.mem.eql(u8, option, chosen) }, option);
+            try h.close("select");
+        },
+    }
+}
+
 /// Reloads the page when `revision` is no longer the newest.
 pub fn liveScript(h: *Html, revision: []const u8) Html.Error!void {
     try h.open("script", .{ .src = "/_zbook/live.js", .@"data-revision" = revision, .@"defer" = true });
@@ -83,11 +162,11 @@ pub fn liveScript(h: *Html, revision: []const u8) Html.Error!void {
 }
 
 /// `stories` must be in the order of `lessThan`.
-fn sidebar(h: *Html, stories: []const StoryInfo, selected: ?StoryInfo) Html.Error!void {
+fn sidebar(h: *Html, page: Page, selected: ?StoryInfo) Error!void {
     var title: []const u8 = "";
     var depth: usize = 0;
     try h.open("ul", .{});
-    for (stories) |s| {
+    for (page.stories) |s| {
         if (depth == 0 or !std.mem.eql(u8, s.title, title)) {
             const shared = if (depth == 0) 0 else sharedParts(title, s.title);
             while (depth > shared) : (depth -= 1) try closeGroup(h);
@@ -102,21 +181,14 @@ fn sidebar(h: *Html, stories: []const StoryInfo, selected: ?StoryInfo) Html.Erro
             title = s.title;
         }
         const current = if (selected) |sel| std.mem.eql(u8, sel.id, s.id) else false;
-        var buffer: [max_link]u8 = undefined;
         try h.open("li", .{});
-        try h.open("a", .{ .href = try link(&buffer, "/story/", s.id), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
+        try h.open("a", .{ .href = try std.fmt.allocPrint(page.arena, "/story/{s}", .{s.id}), .@"aria-current" = if (current) @as(?[]const u8, "page") else null });
         try h.text(s.name);
         try h.close("a");
         try h.close("li");
     }
     while (depth > 0) : (depth -= 1) try closeGroup(h);
     try h.close("ul");
-}
-
-const max_link = 1024;
-
-fn link(buffer: []u8, prefix: []const u8, id: []const u8) Html.Error![]const u8 {
-    return std.fmt.bufPrint(buffer, "{s}{s}", .{ prefix, id }) catch error.WriteFailed;
 }
 
 fn closeGroup(h: *Html) Html.Error!void {
@@ -156,7 +228,7 @@ const testing = std.testing;
 
 fn render(arena: std.mem.Allocator, stories: []const StoryInfo, selected: ?StoryInfo) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
-    try write(&out.writer, .{ .stories = stories, .revision = "1", .content = if (selected) |s| .{ .story = s } else .empty });
+    try write(&out.writer, .{ .arena = arena, .stories = stories, .revision = "1", .content = if (selected) |s| .{ .story = s } else .empty });
     return out.written();
 }
 

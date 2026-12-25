@@ -160,14 +160,14 @@ test "a renderer that crashes, hangs, or writes to standard output is replaced" 
     var r: Renderer = .{ .io = testing.io, .argv = &.{fixture} };
     defer r.deinit();
 
-    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).html);
+    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).rendered.html);
     try testing.expectError(error.Stopped, render(&r, arena, "misbehaving--exits"));
-    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).html);
+    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).rendered.html);
     try testing.expectError(error.BadAnswer, render(&r, arena, "misbehaving--prints"));
     r.timeout_ms = 300;
     try testing.expectError(error.TimedOut, render(&r, arena, "misbehaving--hangs"));
     r.timeout_ms = 5_000;
-    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).html);
+    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, arena, "misbehaving--fine")).rendered.html);
 }
 
 test "a crash keeps what the story wrote to standard error, however much" {
@@ -179,7 +179,7 @@ test "a crash keeps what the story wrote to standard error, however much" {
     const crash = try r.ask(arena, .{ .render = .{ .id = "misbehaving--panics" } });
     try testing.expectEqual(error.Stopped, crash.problem.cause);
     try testing.expect(std.mem.indexOf(u8, crash.problem.output, "the story panicked") != null);
-    try testing.expectEqualStrings("<p>loud</p>", (try render(&r, arena, "misbehaving--loud")).html);
+    try testing.expectEqualStrings("<p>loud</p>", (try render(&r, arena, "misbehaving--loud")).rendered.html);
     try testing.expectEqual(max_output, r.output.items.len);
 }
 
@@ -192,7 +192,7 @@ test "a renderer that died while idle is replaced before the next request" {
     try std.posix.kill(r.child.?.id.?, .KILL);
     // The pipe closes once the process is gone.
     while (r.isQuiet()) try std.Io.sleep(testing.io, .fromMilliseconds(1), .awake);
-    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, state.allocator(), "misbehaving--fine")).html);
+    try testing.expectEqualStrings("<p>fine</p>", (try render(&r, state.allocator(), "misbehaving--fine")).rendered.html);
 }
 
 test "a program that is missing or is not a renderer is reported" {
