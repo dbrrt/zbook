@@ -4,8 +4,25 @@ const zbook = @import("zbook");
 const StoryInfo = zbook.protocol.StoryInfo;
 const Html = zbook.Html;
 
-/// Writes the page. `selected` is null when there is nothing to show.
-pub fn page(out: *std.Io.Writer, stories: []const StoryInfo, selected: ?StoryInfo) Html.Error!void {
+pub const Page = struct {
+    /// In the order of `lessThan`.
+    stories: []const StoryInfo,
+    revision: []const u8,
+    content: Content = .missing,
+
+    pub const Content = union(enum) {
+        story: StoryInfo,
+        /// The link names no story.
+        missing,
+        /// The project has no stories.
+        empty,
+        /// Nothing has been built yet; this is why.
+        problem: []const u8,
+    };
+};
+
+pub fn write(out: *std.Io.Writer, page: Page) Html.Error!void {
+    const selected = if (page.content == .story) page.content.story else null;
     var h: Html = .init(out);
     try out.writeAll("<!doctype html>");
     try h.open("html", .{ .lang = "en" });
@@ -17,35 +34,52 @@ pub fn page(out: *std.Io.Writer, stories: []const StoryInfo, selected: ?StoryInf
     try h.text("zbook");
     try h.close("title");
     try h.open("link", .{ .rel = "stylesheet", .href = "/_zbook/manager.css" });
+    try liveScript(&h, page.revision);
+    try h.open("script", .{ .src = "/_zbook/manager.js", .@"defer" = true });
+    try h.close("script");
     try h.close("head");
     try h.open("body", .{});
 
     try h.open("nav", .{ .@"aria-label" = "Stories" });
     try h.element("strong", .{ .class = "brand" }, "zbook");
-    try sidebar(&h, stories, selected);
+    try sidebar(&h, page.stories, selected);
     try h.close("nav");
 
     try h.open("main", .{});
-    if (selected) |s| {
-        var buffer: [max_link]u8 = undefined;
-        const preview = try link(&buffer, "/preview/", s.id);
-        try h.open("header", .{});
-        try h.open("h1", .{});
-        try h.print("{s} / {s}", .{ s.title, s.name });
-        try h.close("h1");
-        try h.open("a", .{ .href = preview, .target = "_blank" });
-        try h.text("Open preview");
-        try h.close("a");
-        try h.close("header");
-        try h.open("iframe", .{ .title = "Preview", .src = preview });
-        try h.close("iframe");
-    } else {
-        try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig, then start zbook again.");
+    switch (page.content) {
+        .story => |s| {
+            var buffer: [max_link]u8 = undefined;
+            const preview = try link(&buffer, "/preview/", s.id);
+            try h.open("header", .{});
+            try h.open("h1", .{});
+            try h.print("{s} / {s}", .{ s.title, s.name });
+            try h.close("h1");
+            try h.open("a", .{ .href = preview, .target = "_blank" });
+            try h.text("Open preview");
+            try h.close("a");
+            try h.close("header");
+            try h.open("iframe", .{ .title = "Preview", .src = preview });
+            try h.close("iframe");
+        },
+        .missing => try h.element("p", .{ .class = "empty" }, "There is no story with this link. It may have been renamed."),
+        .empty => try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig."),
+        .problem => |problem| {
+            try h.open("div", .{ .class = "problem", .role = "alert" });
+            try h.element("h1", .{}, "The stories did not build");
+            try h.element("pre", .{ .tabindex = 0 }, problem);
+            try h.close("div");
+        },
     }
     try h.close("main");
     try h.close("body");
     try h.close("html");
     try h.finish();
+}
+
+/// Reloads the page when `revision` is no longer the newest.
+pub fn liveScript(h: *Html, revision: []const u8) Html.Error!void {
+    try h.open("script", .{ .src = "/_zbook/live.js", .@"data-revision" = revision, .@"defer" = true });
+    try h.close("script");
 }
 
 /// `stories` must be in the order of `lessThan`.
@@ -122,7 +156,7 @@ const testing = std.testing;
 
 fn render(arena: std.mem.Allocator, stories: []const StoryInfo, selected: ?StoryInfo) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
-    try page(&out.writer, stories, selected);
+    try write(&out.writer, .{ .stories = stories, .revision = "1", .content = if (selected) |s| .{ .story = s } else .empty });
     return out.written();
 }
 
@@ -147,7 +181,6 @@ test "groups nest, and only the selected story is current" {
         "<li><details open><summary>Button Extra</summary><ul><li><a href=\"/story/forms-button-extra--e\">E</a></li></ul></details></li>" ++
         "</ul></details></li></ul>", html[start..std.mem.indexOf(u8, html, "</nav>").?]);
     try testing.expect(std.mem.indexOf(u8, html, "<iframe title=\"Preview\" src=\"/preview/forms-button--b\">") != null);
-    try testing.expect(std.mem.indexOf(u8, html, "<script") == null);
 }
 
 test "an empty workshop says what to do" {

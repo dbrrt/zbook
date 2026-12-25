@@ -74,7 +74,9 @@ fn dev(init: std.process.Init, args: []const [:0]const u8) !void {
     try watcher.init();
     const thread = try std.Thread.spawn(.{}, Watcher.run, .{&watcher});
     thread.detach();
-    server.run(init.gpa, init.io, .{ .workshop = &workshop }, port) catch |e| switch (e) {
+    var session: [4]u8 = undefined;
+    init.io.random(&session);
+    server.run(init.gpa, init.io, .{ .workshop = &workshop, .session = @bitCast(session) }, port) catch |e| switch (e) {
         error.AddressInUse => portInUse(port),
         else => return e,
     };
