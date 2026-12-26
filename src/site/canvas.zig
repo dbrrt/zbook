@@ -10,6 +10,8 @@ pub const tools = [_]zbook.protocol.Global{
     .{ .name = "zoom", .options = &.{ "100", "50", "75", "125", "150", "200", "400" } },
     .{ .name = "outlines", .options = &.{ "off", "on" } },
     .{ .name = "measure", .options = &.{ "off", "on" } },
+    .{ .name = "state", .options = &.{ "off", "hover", "focus", "active", "disabled" } },
+    .{ .name = "motion", .options = &.{ "as is", "slow", "reduced", "0%", "25%", "50%", "75%", "100%" } },
     .{ .name = "text", .options = &@import("stress.zig").options },
 };
 
@@ -36,12 +38,27 @@ pub fn default(tool: zbook.protocol.Global, canvas: []const Setting) []const u8 
     return tool.options[0];
 }
 
+fn choice(name: []const u8, chosen: []const Setting, canvas: []const Setting) []const u8 {
+    for (chosen) |c| if (std.mem.eql(u8, c.name, name)) if (c.value) |v| return v;
+    for (tools) |tool| if (std.mem.eql(u8, tool.name, name)) return default(tool, canvas);
+    unreachable;
+}
+
 /// Writes what the preview needs into its head. The size is up to the frame around it.
 pub fn write(h: *zbook.Html, links: @import("site.zig").Links, chosen: []const Setting, canvas: []const Setting) zbook.Html.Error!void {
+    // One script for both, and before the others.
+    const force = [_][]const u8{ choice("state", chosen, canvas), choice("motion", chosen, canvas) };
+    if (!std.mem.eql(u8, force[0], "off") or !std.mem.eql(u8, force[1], "as is")) {
+        try h.out.writeAll("<script src=\"");
+        try zbook.escape(h.out, links.root);
+        // These are options of the tools, so they need no escaping.
+        try h.out.writeAll("_zbook/force.js\"");
+        if (!std.mem.eql(u8, force[0], "off")) try h.out.print(" data-state=\"{s}\"", .{force[0]});
+        try h.out.print(" data-motion=\"{s}\"></script>", .{force[1]});
+    }
     for (tools[1..]) |tool| {
-        const value = for (chosen) |c| {
-            if (std.mem.eql(u8, c.name, tool.name)) break c.value orelse tool.options[0];
-        } else default(tool, canvas);
+        const value = choice(tool.name, chosen, canvas);
+        if (std.mem.eql(u8, tool.name, "state") or std.mem.eql(u8, tool.name, "motion")) continue;
         if (std.mem.eql(u8, value, tool.options[0])) continue;
         if (std.mem.eql(u8, tool.name, "measure")) {
             try @import("manager.zig").script(h, links, "measure.js");

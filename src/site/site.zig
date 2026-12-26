@@ -101,6 +101,7 @@ pub const files = .{
     .{ "steps.js", "text/javascript" },
     .{ "accessibility.js", "text/javascript" },
     .{ "editor.js", "text/javascript" },
+    .{ "force.js", "text/javascript" },
     .{ "grid.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };

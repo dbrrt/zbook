@@ -29,7 +29,7 @@ pub fn axes(arena: std.mem.Allocator, book: protocol.Index, story: protocol.Stor
     }
     for (book.globals) |g| if (g.options.len > 1) try list.append(arena, .{ .name = try std.fmt.allocPrint(arena, "global.{s}", .{g.name}), .values = try optional(arena, g.options) });
     try list.append(arena, .{ .name = "width", .values = &widths });
-    for (canvas.tools) |t| if (std.mem.eql(u8, t.name, "text")) try list.append(arena, .{ .name = "view.text", .values = try optional(arena, t.options) });
+    for (canvas.tools) |t| if (std.mem.eql(u8, t.name, "text") or std.mem.eql(u8, t.name, "state") or std.mem.eql(u8, t.name, "motion")) try list.append(arena, .{ .name = try std.fmt.allocPrint(arena, "view.{s}", .{t.name}), .values = try optional(arena, t.options) });
     return list.items;
 }
 

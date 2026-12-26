@@ -130,6 +130,10 @@ pub const night: Story = .{ .args = .{}, .canvas = .{ .background = .dark } };
 The `text` choice gives every text argument something harder: long, with accents as in a translation, empty, or on a
 page that runs from right to left.
 
+`state` shows a story as if every element in it were hovered, focused, pressed, or disabled. `motion` slows animations
+down, holds them at a point such as 50%, or gives what a person sees who asked for less motion. Both work on the style
+sheets that the page can read, so styles from another website stay as they are.
+
 ### Compare
 
 Compare, next to the preview, shows a story many times on one page: for every value of an argument, for every theme,
