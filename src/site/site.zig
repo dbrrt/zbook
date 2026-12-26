@@ -4,6 +4,7 @@ const std = @import("std");
 const zbook = @import("zbook");
 const protocol = zbook.protocol;
 pub const canvas = @import("canvas.zig");
+const stress = @import("stress.zig");
 pub const manager = @import("manager.zig");
 pub const markdown = @import("markdown.zig");
 pub const steps = @import("steps.zig");
@@ -100,6 +101,7 @@ pub const files = .{
     .{ "steps.js", "text/javascript" },
     .{ "accessibility.js", "text/javascript" },
     .{ "editor.js", "text/javascript" },
+    .{ "grid.js", "text/javascript" },
     .{ "manager.js", "text/javascript" },
 };
 
@@ -149,6 +151,14 @@ pub fn respond(arena: std.mem.Allocator, now: Now, encoded_path: []const u8, que
         } else if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
         return managerPage(arena, if (page.content == .missing) 404 else 200, page);
     }
+    if (std.mem.cutPrefix(u8, path, "/grid/")) |id| {
+        if (find(book.stories, id)) |s| {
+            page.view = try asked.changes(arena, s, book.globals);
+            page.content = .{ .grid = .{ .story = s, .by = try view.parameters(arena, query, "by") } };
+            page.at = s.id;
+        } else if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
+        return managerPage(arena, if (page.content == .missing) 404 else 200, page);
+    }
     if (std.mem.cutPrefix(u8, path, "/docs/")) |component| {
         page.at = path[1..];
         for (book.stories) |s| if (std.mem.eql(u8, manager.componentOf(s), component)) {
@@ -171,8 +181,9 @@ pub fn respond(arena: std.mem.Allocator, now: Now, encoded_path: []const u8, que
     return plain(404, "Not found\n");
 }
 
-fn render(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) error{OutOfMemory}!Rendered {
-    return now.renderer.render(now.renderer.context, arena, .{ .id = id, .args = asked.args, .globals = asked.globals });
+fn render(arena: std.mem.Allocator, now: Now, asked: View, s: StoryInfo) error{OutOfMemory}!Rendered {
+    const args = try stress.apply(arena, asked.tool("text") orelse canvas.default(canvas.tools[canvas.tools.len - 1], s.canvas), s, asked.args);
+    return now.renderer.render(now.renderer.context, arena, .{ .id = s.id, .args = args, .globals = asked.globals });
 }
 
 fn preview(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) error{OutOfMemory}!Reply {
@@ -189,7 +200,7 @@ fn preview(arena: std.mem.Allocator, now: Now, asked: View, id: []const u8) erro
     page.head = try withRoot(arena, now.links, book.head);
     page.title = try std.fmt.allocPrint(arena, "{s} / {s}", .{ s.title, s.name });
     page.story = s;
-    switch (try render(arena, now, asked, id)) {
+    switch (try render(arena, now, asked, s)) {
         .rendered => |rendered| {
             page.html = try withRoot(arena, now.links, rendered.html);
             page.own_head = try withRoot(arena, now.links, rendered.head);
@@ -222,7 +233,7 @@ fn withRoot(arena: std.mem.Allocator, links: Links, html: []const u8) error{OutO
 
 /// The story's HTML as text.
 fn markup(arena: std.mem.Allocator, now: Now, asked: View, s: StoryInfo) error{OutOfMemory}!Reply {
-    const text = switch (try render(arena, now, asked, s.id)) {
+    const text = switch (try render(arena, now, asked, s)) {
         .rendered => |rendered| try format.html(arena, rendered.html),
         .problem => |p| p.text,
     };
@@ -383,6 +394,7 @@ test {
     _ = steps;
     _ = view;
     _ = @import("search.zig");
+    _ = stress;
 }
 
 test withRoot {

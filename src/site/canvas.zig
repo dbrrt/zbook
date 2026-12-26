@@ -10,6 +10,7 @@ pub const tools = [_]zbook.protocol.Global{
     .{ .name = "zoom", .options = &.{ "100", "50", "75", "125", "150", "200", "400" } },
     .{ .name = "outlines", .options = &.{ "off", "on" } },
     .{ .name = "measure", .options = &.{ "off", "on" } },
+    .{ .name = "text", .options = &@import("stress.zig").options },
 };
 
 pub const Size = struct { width: u16, height: u16 };
@@ -44,6 +45,10 @@ pub fn write(h: *zbook.Html, links: @import("site.zig").Links, chosen: []const S
         if (std.mem.eql(u8, value, tool.options[0])) continue;
         if (std.mem.eql(u8, tool.name, "measure")) {
             try @import("manager.zig").script(h, links, "measure.js");
+            continue;
+        }
+        if (std.mem.eql(u8, tool.name, "text")) {
+            if (std.mem.eql(u8, value, "right to left")) try h.markup(zbook.raw("<script>document.documentElement.dir=\"rtl\"</script>"));
             continue;
         }
         try h.open("style", .{});

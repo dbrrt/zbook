@@ -127,6 +127,15 @@ pub const meta: zbook.Meta = .{ .title = "Navigation/Tab bar", .canvas = .{ .siz
 pub const night: Story = .{ .args = .{}, .canvas = .{ .background = .dark } };
 ```
 
+The `text` choice gives every text argument something harder: long, with accents as in a translation, empty, or on a
+page that runs from right to left.
+
+### Compare
+
+Compare, next to the preview, shows a story many times on one page: for every value of an argument, for every theme,
+at several widths, or for each combination of these. Each frame is a page of its own, so media queries see its width.
+The frames scroll together. A page shows 48 at most, and says how many there are.
+
 ### Search and keyboard
 
 Search finds stories by any part of their title and name, and by the first letters of the words, as `fbp` for

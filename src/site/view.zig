@@ -133,6 +133,14 @@ fn find(settings: []const Setting, name: []const u8) ?Setting {
 }
 
 /// Decodes one name or value of a form. The result is valid UTF-8 with plain newlines.
+/// Every value of a parameter that can stand more than once.
+pub fn parameters(arena: std.mem.Allocator, query: []const u8, name: []const u8) error{OutOfMemory}![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    var pairs = std.mem.tokenizeScalar(u8, query, '&');
+    while (pairs.next()) |item| if (std.mem.cutPrefix(u8, item, name)) |rest| if (rest.len > 0 and rest[0] == '=') try list.append(arena, try decode(arena, rest[1..]));
+    return list.items;
+}
+
 fn decode(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     const bytes = try arena.dupe(u8, text);
     std.mem.replaceScalar(u8, bytes, '+', ' ');

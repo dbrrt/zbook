@@ -72,6 +72,16 @@ article summary { width: fit-content; font-size: 14px; }
 .pages { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 nav .docs { font-style: italic; }
 
+.vary { padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.vary fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0; padding: 0; border: 0; }
+.vary legend { float: left; font-weight: 600; }
+.vary label { display: flex; align-items: center; gap: 6px; }
+.grid { flex: 1; display: flex; flex-wrap: wrap; align-content: start; gap: 24px; overflow: auto; padding: 24px 16px; }
+.grid figure { margin: 0; }
+.grid figcaption { max-width: 100%; margin-bottom: 4px; font-size: 13px; color: var(--quiet); }
+/* Without its border, so that the width is what a media query sees. */
+.grid iframe { display: block; box-sizing: content-box; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+
 .resize { flex: none; height: 7px; border-top: 1px solid var(--line); cursor: ns-resize; touch-action: none; }
 .resize:hover { background: var(--accent); }
 .panels { flex: none; display: flex; flex-direction: column; height: var(--panels, 280px); min-height: 80px; max-height: calc(100% - 100px); }

@@ -3,6 +3,7 @@ const std = @import("std");
 const zbook = @import("zbook");
 const Html = zbook.Html;
 const canvas = @import("canvas.zig");
+const grid = @import("grid.zig");
 const markdown = @import("markdown.zig");
 const steps = @import("steps.zig");
 const search = @import("search.zig");
@@ -29,6 +30,8 @@ pub const Page = struct {
 
     pub const Content = union(enum) {
         story: StoryInfo,
+        /// The story many times, for what is named in `by`.
+        grid: struct { story: StoryInfo, by: []const []const u8 },
         /// Everything about a component, given by its first story.
         docs: StoryInfo,
         /// A Markdown file.
@@ -117,6 +120,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     var h: Html = .init(out);
     const title = switch (page.content) {
         .story => |x| try std.fmt.allocPrint(page.arena, "{s} / {s} - {s}", .{ x.title, x.name, page.book.brand.name }),
+        .grid => |x| try std.fmt.allocPrint(page.arena, "{s} / {s}, compared - {s}", .{ x.story.title, x.story.name, page.book.brand.name }),
         .docs => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ x.title, page.book.brand.name }),
         .page => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ pageTitle(x), page.book.brand.name }),
         else => page.book.brand.name,
@@ -125,6 +129,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     try liveScript(&h, page.links, page.revision);
     try script(&h, page.links, "manager.js");
     if (page.content == .story and page.links.interactive) try script(&h, page.links, "editor.js");
+    if (page.content == .grid) try script(&h, page.links, "grid.js");
     try h.close("head");
     try h.open("body", .{});
 
@@ -189,6 +194,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             if (page.links.interactive) for (page.book.globals) |g| try choice(&h, page, "global", g, page.view.global(g.name) orelse g.options[0]);
             if (page.links.interactive) for (canvas.tools) |t| try choice(&h, page, "view", t, page.view.tool(t.name) orelse canvas.default(t, s.canvas));
             if (page.links.interactive) try h.element("button", .{ .form = "view" }, "Apply");
+            if (page.links.interactive) try h.element("a", .{ .href = try grid.start(page, s) }, "Compare");
             try h.open("a", .{ .href = preview, .target = "_blank" });
             try h.text("Open preview");
             try h.close("a");
@@ -206,6 +212,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
             try h.close("div");
             try panels(&h, page, s);
         },
+        .grid => |g| try grid.write(&h, page, g.story, g.by),
         .docs => |s| try docs(&h, page, s),
         .page => |file| {
             try h.open("article", .{});
@@ -602,7 +609,7 @@ fn hidden(h: *Html, page: Page, comptime name: []const u8, setting: protocol.Set
     try h.open("input", .{ .type = "hidden", .form = "search", .name = try std.fmt.allocPrint(page.arena, name, .{setting.name}), .value = setting.value });
 }
 
-fn encoded(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
+pub fn encoded(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     @import("view.zig").encode(&out.writer, text) catch return error.OutOfMemory;
     return out.written();

@@ -67,6 +67,10 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, workshop: *Workshop, options: Opt
             const path = try std.fmt.allocPrint(arena, "/" ++ kind ++ "/{s}", .{s.id});
             try writer.page(path, "", path[1..]);
         }
+        if (options.interactive) {
+            const path = try std.fmt.allocPrint(arena, "/grid/{s}", .{s.id});
+            try writer.page(path, "", path[1..]);
+        }
         const component = try std.fmt.allocPrint(arena, "/docs/{s}", .{site.manager.componentOf(s)});
         try writer.page(component, "", component[1..]);
     }
