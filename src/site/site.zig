@@ -22,7 +22,7 @@ pub const Reply = struct {
     location: ?[]const u8 = null,
 };
 
-const manager_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const manager_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 /// For pages of zbook's own that sit in a frame.
 const inner_policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 /// A story may run its own scripts, but only zbook may frame it.
@@ -92,6 +92,8 @@ pub const files = .{
     .{ "manager.css", "text/css" },
     .{ "notice.css", "text/css" },
     .{ "code.css", "text/css" },
+    .{ "nunito-sans-400.woff2", "font/woff2" },
+    .{ "nunito-sans-700.woff2", "font/woff2" },
     .{ "theme.js", "text/javascript" },
     .{ "live.js", "text/javascript" },
     .{ "static.js", "text/javascript" },
@@ -113,7 +115,7 @@ pub fn embedded(comptime name: []const u8) []const u8 {
 /// The reply lives in `arena`.
 pub fn respond(arena: std.mem.Allocator, now: Now, encoded_path: []const u8, query: []const u8) error{OutOfMemory}!Reply {
     inline for (files) |file| if (std.mem.eql(u8, encoded_path, "/_zbook/" ++ file[0]))
-        return .{ .content_type = file[1] ++ "; charset=utf-8", .body = @embedFile(file[0]) };
+        return .{ .content_type = if (std.mem.startsWith(u8, file[1], "font/")) file[1] else file[1] ++ "; charset=utf-8", .body = @embedFile(file[0]) };
     if (std.mem.eql(u8, encoded_path, "/_zbook/revision")) return plain(200, now.revision);
 
     // Ids can have letters that addresses cannot.
@@ -159,6 +161,12 @@ pub fn respond(arena: std.mem.Allocator, now: Now, encoded_path: []const u8, que
             page.at = s.id;
         } else if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
         return managerPage(arena, if (page.content == .missing) 404 else 200, page);
+    }
+    if (std.mem.eql(u8, path, "/components")) {
+        page.content = .catalog;
+        page.at = "components";
+        if (now.book == null) page.content = .{ .problem = now.problem orelse "" };
+        return managerPage(arena, 200, page);
     }
     if (std.mem.cutPrefix(u8, path, "/docs/")) |component| {
         page.at = path[1..];

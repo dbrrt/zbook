@@ -163,7 +163,8 @@ its stories. The texts are the doc comments: on `meta`, on each story, and on th
 ![The Docs page of a button: its description, a table of its arguments, and its first story.](docs/images/docs.png)
 
 A Markdown file in the stories' directory becomes a page. It can show a story on a line of its own, or link to
-one. `index.md` is what zbook opens first.
+one. `index.md` is what zbook opens first. `/components` lists every component, each in a preview of its first
+story.
 
 ```md
 # Buttons
@@ -288,8 +289,10 @@ The server renders the complete HTML, and the browser then hydrates it. A differ
 empty, so test it with steps and screenshots. Steps, canvas, and
 screenshot settings go into `parameters.zbook` as well.
 
-Node needs `esbuild` in the project, and Bun has its own bundler. zbook compiles Svelte and Vue components with the
-compiler that the project has installed. It writes to `.zbook`, which ignores itself in Git.
+Node needs `esbuild` in the project, and Bun has its own bundler. In `zbook dev`, Bun hotloads the TSX for the
+browser: each preview asks Bun for the client bundle of that story, made from the files as they are now. zbook
+compiles Svelte and Vue components with the compiler that the project has installed. It writes to `.zbook`, which
+ignores itself in Git.
 
 For a Storybook project, `zbook migrate` writes `zbook.json` from `.storybook`, and lists each place that uses
 something zbook does not have. It changes no other file.

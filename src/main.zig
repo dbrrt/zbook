@@ -289,7 +289,7 @@ const Watcher = struct {
 
     fn rebuild(w: *Watcher) !void {
         std.debug.print("Building the stories...\n", .{});
-        switch (try w.project.build(w.workshop.store, .development)) {
+        switch (try w.project.buildWith(w.workshop.store, .development, true)) {
             .built => |program| try w.workshop.load(program),
             .failed => |messages| {
                 defer w.gpa.free(messages);

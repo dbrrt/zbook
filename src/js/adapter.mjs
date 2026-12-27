@@ -1,9 +1,9 @@
 // The renderer for stories written in JavaScript or TypeScript. `zbook` copies it into a project and starts it
 // with Node or Bun. See docs/protocol.md.
 //
-//   adapter.mjs build <directory> <mode>   Bundles the stories into <directory>
-//   adapter.mjs serve <directory>          Answers zbook over standard input and output
-//   adapter.mjs migrate                    Writes zbook.json for a Storybook project
+//   adapter.mjs build <directory> <mode> [hot]   Bundles the stories into <directory>
+//   adapter.mjs serve <directory>                Answers zbook over standard input and output
+//   adapter.mjs migrate                          Writes zbook.json for a Storybook project
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -176,7 +176,7 @@ const bundle = async (side, mode, entries, out) => {
   });
 };
 
-const build = async (out, mode) => {
+const build = async (out, mode, hot = false) => {
   const settings = readSettings();
   for (const name of frameworks[settings.framework]) {
     try {
@@ -200,12 +200,67 @@ const build = async (out, mode) => {
     writeFileSync(entry, `${project}\nimport * as file from ${from(path)};\nimport * as framework from ${adapter(settings.framework + ".client.js")};\nimport { start } from ${adapter("client.js")};\nstart(file, ${JSON.stringify(inside)}, project, framework);\n`);
     return entry;
   });
-  const [server, clients] = await Promise.all([bundle("server", mode, [server_entry], join(out, "server")), bundle("client", mode, client_entries, join(out, "client"))]);
+  // In `zbook dev`, Bun hotloads the client: it bundles each story's TSX when the browser asks.
+  const hotload = hot && Boolean(globalThis.Bun);
+  const [server, clients] = await Promise.all([
+    bundle("server", mode, [server_entry], join(out, "server")),
+    hotload ? Promise.resolve(client_entries.map((_, i) => ({ script: `stories-${i}.js`, style: `stories-${i}.css` }))) : bundle("client", mode, client_entries, join(out, "client")),
+  ]);
   if (!server) {
     const needy = stories.find(({ path }) => /x$/.test(path))?.path ?? (settings.framework === "html" ? undefined : stories[0].path);
     if (needy) throw new Mistake(`${needy} has to be bundled. Install esbuild in this project (npm install --save-dev esbuild), or set "runtime" to "bun" in zbook.json.`);
   }
+  if (hotload) {
+    mkdirSync(join(out, "client"), { recursive: true });
+    writeFileSync(join(out, "hot"), "1");
+  }
   writeFileSync(join(out, "manifest.json"), JSON.stringify({ settings, stories, pages, server: server ? "server/server.js" : "entry/server.mjs", clients: clients ?? [] }));
+};
+
+/** Bundles one client entry from the TSX as it is now, and writes the script and the style sheet. */
+const hotBundle = async (directory, index) => {
+  const entry = join(directory, "entry", `stories-${index}.js`);
+  const out = join(directory, "client");
+  mkdirSync(out, { recursive: true });
+  const made = await bundle("client", "development", [entry], out);
+  if (!made) throw new Mistake("Bun could not hotload the client.");
+  const script = join(out, `stories-${index}.js`);
+  const style = join(out, `stories-${index}.css`);
+  if (!existsSync(style)) writeFileSync(style, "");
+  return { script, style, built: made[0] };
+};
+
+/** Serves the hotloaded client on localhost. The port goes to hot.port for zbook. */
+const startHot = async (directory) => {
+  const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));
+  const pending = new Map();
+  const bundleOf = (index) => {
+    if (!pending.has(index)) pending.set(index, hotBundle(directory, index).finally(() => pending.delete(index)));
+    return pending.get(index);
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const name = new URL(req.url).pathname.replace(/^\//, "");
+      if (!/^[A-Za-z0-9._-]+$/.test(name)) return new Response("Not found\n", { status: 404 });
+      const story = /^stories-(\d+)\.(js|css)(?:\.map)?$/.exec(name);
+      try {
+        if (story) {
+          const index = Number(story[1]);
+          if (index >= manifest.stories.length) return new Response("Not found\n", { status: 404 });
+          await bundleOf(index);
+        }
+        const file = join(directory, "client", name);
+        if (!existsSync(file)) return new Response("Not found\n", { status: 404 });
+        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".map") ? "application/json" : "text/javascript; charset=utf-8";
+        return new Response(readFileSync(file), { headers: { "content-type": type, "cache-control": "no-store" } });
+      } catch (error) {
+        return new Response(`${error instanceof Mistake ? error.message : error}\n`, { status: 500, headers: { "content-type": "text/plain; charset=utf-8" } });
+      }
+    },
+  });
+  writeFileSync(join(directory, "hot.port"), String(server.port));
 };
 
 /** Where an export starts and ends in its file, with the comment before it. */
@@ -319,6 +374,7 @@ const failure = (code, message) => ({ failure: { code, message } });
 const serve = async (directory) => {
   // Errors then name the lines that people wrote.
   process.setSourceMapsEnabled?.(true);
+  if (globalThis.Bun && existsSync(join(directory, "hot"))) await startHot(directory);
   // Only answers may go to standard output.
   for (const name of ["log", "info", "debug"]) console[name] = console.error;
   process.stdout.write = process.stderr.write.bind(process.stderr);
@@ -380,9 +436,9 @@ const trace = (error) => {
   return [`${error.name}: ${error.message}`, ...hint, ...lines.map((line) => line.replaceAll(root + "/", "").replaceAll("file://", ""))].join("\n");
 };
 
-const [command, directory, mode = "development"] = process.argv.slice(2);
+const [command, directory, mode = "development", hot = ""] = process.argv.slice(2);
 try {
-  if (command === "build") await build(directory, mode);
+  if (command === "build") await build(directory, mode, hot === "hot");
   else if (command === "migrate") await (await import("./migrate.js")).migrate(Mistake, borrow);
   else await serve(directory);
 } catch (error) {

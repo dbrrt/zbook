@@ -26,6 +26,7 @@ pub const Site = struct {
         const now = try s.workshop.view(arena);
         defer s.workshop.release(now);
         inline for (.{ .{ "/assets/", "assets" }, .{ "/_client/", "bundles" } }) |place| if (std.mem.cutPrefix(u8, path, place[0])) |name| if (now.build) |b| if (@field(b.index, place[1])) |directory| {
+            if (comptime std.mem.eql(u8, place[0], "/_client/")) if (try refreshHot(arena, s.workshop.io, directory, name)) |reply| return reply;
             const file = try assets.read(arena, s.workshop.io, directory, name) orelse return plain(404, "Not found\n");
             return .{ .content_type = file.content_type, .body = file.body, .policy = asset_policy };
         };
@@ -139,6 +140,22 @@ pub fn isTaken(io: std.Io, port: u16) bool {
     return true;
 }
 
+/// Asks Bun to bundle the story's TSX as it is now. The file is then served from disk.
+fn refreshHot(arena: std.mem.Allocator, io: std.Io, bundles: []const u8, name: []const u8) error{OutOfMemory}!?Reply {
+    const build_dir = std.fs.path.dirname(bundles) orelse return null;
+    const port_text = std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ build_dir, "hot.port" }), arena, .limited(16)) catch return null;
+    const port = std.fmt.parseInt(u16, std.mem.trim(u8, port_text, " \n"), 10) catch return null;
+    const decoded = std.Uri.percentDecodeInPlace(try arena.dupe(u8, name));
+    if (decoded.len == 0 or decoded[0] == '.' or std.mem.indexOfAny(u8, decoded, "/\\") != null) return plain(404, "Not found\n");
+    const url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/{s}", .{ port, decoded });
+    var client: std.http.Client = .{ .allocator = arena, .io = io };
+    defer client.deinit();
+    var sink: std.Io.Writer.Allocating = .init(arena);
+    const fetched = client.fetch(.{ .location = .{ .url = url }, .response_writer = &sink.writer }) catch return plain(502, "Bun could not hotload the client\n");
+    if (fetched.status != .ok) return .{ .status = @intFromEnum(fetched.status), .content_type = "text/plain; charset=utf-8", .body = sink.written(), .policy = asset_policy };
+    return null;
+}
+
 fn handle(req: *const bolt.Request, resp: *bolt.Response) void {
     var arena: std.heap.ArenaAllocator = .init(current.bodies.gpa);
     const reply: Reply = if (req.version == .http_2)
@@ -230,7 +247,7 @@ test "routes" {
 
     const found = try answers.respond(arena, .GET, "/search", "q=ech&at=misbehaving--echo&global.theme=dark", local);
     try testing.expect(std.mem.indexOf(u8, found.body, "<a href=\"/story/misbehaving--echo?global.theme=dark\" aria-current=\"page\">") != null);
-    try testing.expect(std.mem.indexOf(u8, found.body, "misbehaving--fine") == null);
+    try testing.expect(std.mem.indexOf(u8, found.body, "<li><a href=\"/story/misbehaving--fine") == null);
     try testing.expect(std.mem.indexOf(u8, found.body, "1 story matches") != null);
 
     const panic = try answers.respond(arena, .GET, "/preview/misbehaving--panics", "", local);

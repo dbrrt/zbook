@@ -1,5 +1,6 @@
-:root { --accent: #0b57d0; --on-accent: #ffffff; --surface: #ffffff; --text: #1f2125; --line: #747775; --danger: #b3261e; --space: 8px; --radius: 8px; --font: system-ui, sans-serif; }
-[data-theme=dark] { --accent: #a8c7fa; --on-accent: #062e6f; --surface: #1b1d21; --text: #e8eaed; --line: #8e918f; --danger: #f2b8b5; }
+:root { color-scheme: light dark; --accent: light-dark(#0b57d0, #a8c7fa); --on-accent: light-dark(#ffffff, #062e6f); --surface: light-dark(#ffffff, #1f1f22); --text: light-dark(#1f2125, #e8eaed); --line: light-dark(#747775, #8e918f); --danger: light-dark(#b3261e, #f2b8b5); --space: 8px; --radius: 8px; --font: system-ui, sans-serif; }
+[data-theme=light] { color-scheme: light; --accent: #0b57d0; --on-accent: #ffffff; --surface: #ffffff; --text: #1f2125; --line: #747775; --danger: #b3261e; }
+[data-theme=dark] { color-scheme: dark; --accent: #a8c7fa; --on-accent: #062e6f; --surface: #1f1f22; --text: #e8eaed; --line: #8e918f; --danger: #f2b8b5; }
 body { margin: 0; }
 .page { min-height: 100vh; box-sizing: border-box; padding: calc(2 * var(--space)); font: 16px/1.5 var(--font); color: var(--text); background: var(--surface); }
 .button { padding: 10px 18px; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; color: var(--accent); background: var(--surface); }

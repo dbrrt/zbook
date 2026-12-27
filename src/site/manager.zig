@@ -36,6 +36,8 @@ pub const Page = struct {
         docs: StoryInfo,
         /// A Markdown file.
         page: protocol.File,
+        /// Every component, as a card with its first story.
+        catalog,
         /// Only the sidebar has something to show.
         search,
         /// The link names no story.
@@ -53,6 +55,23 @@ pub const Page = struct {
             if (query.len > 0) return v.link(page.links, try std.fmt.allocPrint(page.arena, "/" ++ kind ++ "/{s}", .{id}), query[1..]);
         }
         return std.fmt.allocPrint(page.arena, "{s}" ++ kind ++ "/{s}{s}{f}", .{ page.links.root, id, page.links.tail, view });
+    }
+
+    /// The catalog of components.
+    pub fn catalogLink(page: Page) error{OutOfMemory}![]const u8 {
+        const view = try page.view.shared(page.arena, page.book.globals);
+        if (page.links.variants) |v| {
+            const query = try std.fmt.allocPrint(page.arena, "{f}", .{view});
+            if (query.len > 0) return v.link(page.links, "/components", query[1..]);
+        }
+        return std.fmt.allocPrint(page.arena, "{s}components{s}{f}", .{ page.links.root, page.links.tail, view });
+    }
+
+    fn homeLink(page: Page) error{OutOfMemory}![]const u8 {
+        for (page.book.pages) |file| if (std.mem.eql(u8, try pageName(page.arena, file.path), "index"))
+            return page.link("page", "index", try page.view.shared(page.arena, page.book.globals));
+        if (page.book.stories.len > 0) return page.story(page.book.stories[0]);
+        return std.fmt.allocPrint(page.arena, "{s}", .{page.links.root});
     }
 
     /// The story as it is, with the choices that move along.
@@ -75,6 +94,170 @@ pub fn pageName(arena: std.mem.Allocator, path: []const u8) error{OutOfMemory}![
 
 fn pageTitle(file: protocol.File) []const u8 {
     return markdown.heading1(file.text) orelse std.fs.path.stem(file.path);
+}
+
+fn isLanding(page: Page) Error!bool {
+    return switch (page.content) {
+        .page => |file| std.mem.eql(u8, try pageName(page.arena, file.path), "index"),
+        else => false,
+    };
+}
+
+fn lastPart(title: []const u8) []const u8 {
+    return if (std.mem.lastIndexOfScalar(u8, title, '/')) |i| std.mem.trim(u8, title[i + 1 ..], " ") else title;
+}
+
+fn groupOf(title: []const u8) []const u8 {
+    return if (std.mem.lastIndexOfScalar(u8, title, '/')) |i| std.mem.trim(u8, title[0..i], " ") else "Components";
+}
+
+/// The first paragraph after the opening heading, used as the landing lede.
+fn firstParagraph(text: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var seen_heading = false;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \r");
+        if (line.len == 0) continue;
+        if (std.mem.startsWith(u8, line, "# ")) {
+            seen_heading = true;
+            continue;
+        }
+        if (!seen_heading) continue;
+        if (line[0] == '#' or line[0] == '-' or line[0] == '*' or std.mem.startsWith(u8, line, "{{story")) return null;
+        return line;
+    }
+    return null;
+}
+
+fn afterHeading(text: []const u8) []const u8 {
+    var rest = text;
+    while (rest.len > 0) {
+        const line_end = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
+        const line = std.mem.trim(u8, rest[0..line_end], " \r");
+        const next = if (line_end < rest.len) rest[line_end + 1 ..] else rest[rest.len..];
+        if (line.len == 0) {
+            rest = next;
+            continue;
+        }
+        if (std.mem.startsWith(u8, line, "# ")) return skipParagraph(next);
+        return text;
+    }
+    return text;
+}
+
+fn skipParagraph(text: []const u8) []const u8 {
+    var rest = text;
+    var started = false;
+    while (rest.len > 0) {
+        const line_end = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
+        const line = std.mem.trim(u8, rest[0..line_end], " \r");
+        const next = if (line_end < rest.len) rest[line_end + 1 ..] else rest[rest.len..];
+        if (line.len == 0) {
+            if (started) return next;
+            rest = next;
+            continue;
+        }
+        started = true;
+        rest = next;
+    }
+    return rest;
+}
+
+fn top(h: *Html, page: Page) Error!void {
+    try h.open("header", .{ .class = "top" });
+    try h.open("a", .{ .class = "brand", .href = try page.homeLink() });
+    if (page.book.brand.logo) |logo| try h.open("img", .{ .src = try std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, logo }), .alt = "" });
+    try h.text(page.book.brand.name);
+    try h.close("a");
+    try h.open("nav", .{ .class = "links", .@"aria-label" = "Site" });
+    try h.element("a", .{ .href = try page.homeLink(), .@"aria-current" = "page" }, "Home");
+    try h.element("a", .{ .href = try page.catalogLink() }, "Components");
+    try h.close("nav");
+    try h.open("label", .{ .class = "look" });
+    try h.text("Look ");
+    try h.open("select", .{ .id = "theme" });
+    for ([_][2][]const u8{ .{ "", "As the system" }, .{ "light", "Light" }, .{ "dark", "Dark" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
+    try h.close("select");
+    try h.close("label");
+    try h.close("header");
+}
+
+fn landingPage(h: *Html, page: Page, file: protocol.File) Error!void {
+    try h.open("section", .{ .class = "hero" });
+    try h.element("h1", .{}, page.book.brand.name);
+    if (firstParagraph(file.text)) |lede| try h.element("p", .{ .class = "lede" }, lede) else if (markdown.heading1(file.text)) |heading| try h.element("p", .{ .class = "lede" }, heading);
+    try h.open("div", .{ .class = "actions" });
+    if (page.book.stories.len > 0) try h.element("a", .{ .class = "primary", .href = try page.story(page.book.stories[0]) }, "Get started");
+    try h.element("a", .{ .class = "secondary", .href = try page.catalogLink() }, "Browse components");
+    try h.close("div");
+    try h.open("div", .{ .class = "hero-cards" });
+    var shown: usize = 0;
+    var previous: []const u8 = "";
+    for (page.book.stories) |s| {
+        const component = componentOf(s);
+        if (std.mem.eql(u8, component, previous)) continue;
+        previous = component;
+        try shot(h, page, s, lastPart(s.title), false, false);
+        shown += 1;
+        if (shown == 6) break;
+    }
+    try h.close("div");
+    try h.close("section");
+    try h.open("article", .{});
+    try prose(h, page, afterHeading(file.text));
+    try h.close("article");
+}
+
+fn catalog(h: *Html, page: Page) Error!void {
+    try h.open("div", .{ .class = "browse" });
+    try h.open("div", .{ .class = "intro" });
+    try h.element("h1", .{}, "Browse the library");
+    try h.element("p", .{}, "Every component, with a story for each variant, state, and pattern.");
+    try h.open("div", .{ .class = "actions" });
+    if (page.book.stories.len > 0) try h.element("a", .{ .class = "primary", .href = try page.story(page.book.stories[0]) }, "Open a story");
+    try h.element("a", .{ .class = "secondary", .href = try page.homeLink() }, "Home");
+    try h.close("div");
+    try h.close("div");
+    var previous_group: []const u8 = "";
+    var previous_component: []const u8 = "";
+    var open_cards = false;
+    for (page.book.stories) |s| {
+        const component = componentOf(s);
+        if (std.mem.eql(u8, component, previous_component)) continue;
+        previous_component = component;
+        const group = groupOf(s.title);
+        if (!std.mem.eql(u8, group, previous_group)) {
+            if (open_cards) try h.close("div");
+            try h.element("h2", .{}, group);
+            try h.open("div", .{ .class = "cards" });
+            previous_group = group;
+            open_cards = true;
+        }
+        try shot(h, page, s, lastPart(s.title), false, false);
+    }
+    if (open_cards) try h.close("div");
+    if (page.book.stories.len == 0) try h.element("p", .{ .class = "empty" }, "No stories yet. Add a file that ends in .stories.zig.");
+    try h.close("div");
+}
+
+/// A story in the rounded container used on the catalog and the docs.
+fn shot(h: *Html, page: Page, s: StoryInfo, caption: []const u8, hero: bool, grow: bool) Error!void {
+    const docs_link = try page.link("docs", componentOf(s), try page.view.shared(page.arena, page.book.globals));
+    try h.open("figure", .{ .class = if (hero) "preview hero-shot" else "preview", .id = if (hero) s.id else null });
+    try h.open("div", .{ .class = "stage" });
+    try h.open("iframe", .{
+        .class = if (grow) "embedded" else null,
+        .title = try std.fmt.allocPrint(page.arena, "{s} / {s}", .{ s.title, s.name }),
+        .src = try page.link("preview", s.id, page.view),
+        .loading = "lazy",
+    });
+    try h.close("iframe");
+    try h.element("a", .{ .class = "cover", .href = docs_link, .@"aria-label" = caption }, "");
+    try h.close("div");
+    try h.open("figcaption", .{});
+    try h.element("a", .{ .href = docs_link }, caption);
+    try h.close("figcaption");
+    try h.close("figure");
 }
 
 /// Writes the start of a page up to where its head can go on.
@@ -123,6 +306,7 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
         .grid => |x| try std.fmt.allocPrint(page.arena, "{s} / {s}, compared - {s}", .{ x.story.title, x.story.name, page.book.brand.name }),
         .docs => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ x.title, page.book.brand.name }),
         .page => |x| try std.fmt.allocPrint(page.arena, "{s} - {s}", .{ pageTitle(x), page.book.brand.name }),
+        .catalog => try std.fmt.allocPrint(page.arena, "Components - {s}", .{page.book.brand.name}),
         else => page.book.brand.name,
     };
     try begin(&h, page.links, title, "manager.css");
@@ -131,57 +315,62 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
     if (page.content == .story and page.links.interactive) try script(&h, page.links, "editor.js");
     if (page.content == .grid) try script(&h, page.links, "grid.js");
     try h.close("head");
-    try h.open("body", .{});
+    const landing = try isLanding(page);
+    try h.open("body", .{ .class = if (landing) "landing" else if (page.content == .catalog) "catalog" else null });
 
-    // Only small screens hide the sidebar, and only they show this.
-    try h.element("button", .{ .class = "menu", .popovertarget = "sidebar" }, "Stories");
-    try h.open("nav", .{ .id = "sidebar", .popover = "auto", .@"aria-label" = "Stories" });
-    try h.open("strong", .{ .class = "brand" });
-    if (page.book.brand.logo) |logo| try h.open("img", .{ .src = try std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, logo }), .alt = "" });
-    try h.text(page.book.brand.name);
-    try h.close("strong");
-    if (page.links.interactive) {
-        try h.open("search", .{});
-        try h.open("form", .{ .id = "search", .action = try std.fmt.allocPrint(page.arena, "{s}search{s}", .{ page.links.root, page.links.tail }) });
-        try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Search", .@"aria-label" = "Search stories", .autocomplete = "off" });
-        try h.close("form");
-        try h.close("search");
-    }
+    if (landing) try top(&h, page);
+
     const found = try search.find(page.arena, page.book.stories, page.query);
-    try h.open("div", .{ .id = "stories" });
-    try sidebar(&h, page, found);
-    try h.close("div");
-    try h.open("details", .{ .class = "keys" });
-    try h.element("summary", .{}, "Keyboard");
-    try h.open("dl", .{});
-    for ([_][2][]const u8{
-        .{ "/", "Search" },          .{ "Enter", "Open the first match" },
-        .{ "j", "Next story" },      .{ "k", "Previous story" },
-        .{ "r", "Reset arguments" }, .{ "p", "Go to the preview" },
-        .{ "?", "Show these keys" },
-    }) |key| {
-        try h.open("dt", .{});
-        try h.element("kbd", .{}, key[0]);
-        try h.close("dt");
-        try h.element("dd", .{}, key[1]);
+    if (!landing) {
+        // Only small screens hide the sidebar, and only they show this.
+        try h.element("button", .{ .class = "menu", .popovertarget = "sidebar" }, "Stories");
+        try h.open("nav", .{ .id = "sidebar", .popover = "auto", .@"aria-label" = "Stories" });
+        try h.open("a", .{ .class = "brand", .href = try page.homeLink() });
+        if (page.book.brand.logo) |logo| try h.open("img", .{ .src = try std.fmt.allocPrint(page.arena, "{s}assets/{s}", .{ page.links.root, logo }), .alt = "" });
+        try h.text(page.book.brand.name);
+        try h.close("a");
+        if (page.links.interactive) {
+            try h.open("search", .{});
+            try h.open("form", .{ .id = "search", .action = try std.fmt.allocPrint(page.arena, "{s}search{s}", .{ page.links.root, page.links.tail }) });
+            try h.open("input", .{ .type = "search", .name = "q", .value = page.query, .placeholder = "Press / to search", .@"aria-label" = "Search stories", .autocomplete = "off" });
+            try h.close("form");
+            try h.close("search");
+        }
+        try h.open("div", .{ .id = "stories" });
+        try sidebar(&h, page, found);
+        try h.close("div");
+        try h.open("details", .{ .class = "keys" });
+        try h.element("summary", .{}, "Keyboard");
+        try h.open("dl", .{});
+        for ([_][2][]const u8{
+            .{ "/", "Search" },          .{ "Enter", "Open the first match" },
+            .{ "j", "Next story" },      .{ "k", "Previous story" },
+            .{ "r", "Reset arguments" }, .{ "p", "Go to the preview" },
+            .{ "?", "Show these keys" },
+        }) |key| {
+            try h.open("dt", .{});
+            try h.element("kbd", .{}, key[0]);
+            try h.close("dt");
+            try h.element("dd", .{}, key[1]);
+        }
+        try h.close("dl");
+        try h.close("details");
+        try h.open("div", .{ .class = "settings" });
+        try h.open("label", .{});
+        try h.text("Look ");
+        try h.open("select", .{ .id = "theme" });
+        for ([_][2][]const u8{ .{ "", "As the system" }, .{ "light", "Light" }, .{ "dark", "Dark" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
+        try h.close("select");
+        try h.close("label");
+        try h.open("label", .{});
+        try h.text("Panels ");
+        try h.open("select", .{ .id = "layout" });
+        for ([_][2][]const u8{ .{ "", "Below" }, .{ "right", "On the right" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
+        try h.close("select");
+        try h.close("label");
+        try h.close("div");
+        try h.close("nav");
     }
-    try h.close("dl");
-    try h.close("details");
-    try h.open("div", .{ .class = "settings" });
-    try h.open("label", .{});
-    try h.text("Look ");
-    try h.open("select", .{ .id = "theme" });
-    for ([_][2][]const u8{ .{ "", "As the system" }, .{ "light", "Light" }, .{ "dark", "Dark" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
-    try h.close("select");
-    try h.close("label");
-    try h.open("label", .{});
-    try h.text("Panels ");
-    try h.open("select", .{ .id = "layout" });
-    for ([_][2][]const u8{ .{ "", "Below" }, .{ "right", "On the right" } }) |x| try h.element("option", .{ .value = x[0] }, x[1]);
-    try h.close("select");
-    try h.close("label");
-    try h.close("div");
-    try h.close("nav");
 
     try h.open("main", .{});
     switch (page.content) {
@@ -214,7 +403,8 @@ pub fn write(out: *std.Io.Writer, page: Page) Error!void {
         },
         .grid => |g| try grid.write(&h, page, g.story, g.by),
         .docs => |s| try docs(&h, page, s),
-        .page => |file| {
+        .catalog => try catalog(&h, page),
+        .page => |file| if (landing) try landingPage(&h, page, file) else {
             try h.open("article", .{});
             try prose(&h, page, file.text);
             try h.close("article");
@@ -244,7 +434,7 @@ fn choice(h: *Html, page: Page, comptime kind: []const u8, g: protocol.Global, c
     const name = try std.fmt.allocPrint(page.arena, kind ++ ".{s}", .{g.name});
     try h.open("label", .{ .class = "choice" });
     try h.text(g.name);
-    try h.open("select", .{ .id = name, .name = name, .form = "view" });
+    try h.open("select", .{ .id = name, .name = name, .form = "view", .title = g.name });
     const listed = for (g.options) |option| {
         if (std.mem.eql(u8, option, chosen)) break true;
     } else false;
@@ -274,6 +464,8 @@ fn frame(h: *Html, page: Page, reference: []const u8) Error!void {
     if (view.globals.len == 0) view.globals = page.view.globals;
     const s = @import("site.zig").find(page.book.stories, id);
     const size = canvas.size(if (s) |x| canvas.default(canvas.tools[0], x.canvas) else "full");
+    try h.open("figure", .{ .class = "preview" });
+    try h.open("div", .{ .class = "stage" });
     try h.open("iframe", .{
         .class = "embedded",
         .title = if (s) |x| try std.fmt.allocPrint(page.arena, "{s} / {s}", .{ x.title, x.name }) else id,
@@ -282,6 +474,13 @@ fn frame(h: *Html, page: Page, reference: []const u8) Error!void {
         .width = if (size) |x| x.width else null,
     });
     try h.close("iframe");
+    try h.close("div");
+    if (s) |story_info| {
+        try h.open("figcaption", .{});
+        try h.element("a", .{ .href = try page.story(story_info) }, story_info.name);
+        try h.close("figcaption");
+    }
+    try h.close("figure");
 }
 
 fn address(context: *const anyopaque, target: []const u8) Html.Error![]const u8 {
@@ -299,8 +498,15 @@ fn address(context: *const anyopaque, target: []const u8) Html.Error![]const u8 
 
 fn docs(h: *Html, page: Page, first: StoryInfo) Error!void {
     try h.open("article", .{});
-    try h.element("h1", .{}, first.title);
+    try h.element("h1", .{}, lastPart(first.title));
     try prose(h, page, first.about);
+    try shot(h, page, first, first.name, true, true);
+    if (first.source) |source| {
+        try h.open("details", .{});
+        try h.element("summary", .{}, "Source");
+        try h.element("pre", .{ .tabindex = 0 }, source.code);
+        try h.close("details");
+    }
     if (first.args.len > 0) {
         try h.element("h2", .{ .id = "arguments" }, "Arguments");
         try h.open("table", .{});
@@ -337,11 +543,12 @@ fn docs(h: *Html, page: Page, first: StoryInfo) Error!void {
         try h.close("table");
     }
     for (page.book.stories) |s| if (std.mem.eql(u8, componentOf(s), componentOf(first))) {
+        if (std.mem.eql(u8, s.id, first.id)) continue;
         try h.open("h2", .{ .id = s.id });
         try h.element("a", .{ .href = try page.story(s) }, s.name);
         try h.close("h2");
         try prose(h, page, s.description);
-        try frame(h, page, s.id);
+        try shot(h, page, s, s.name, false, true);
         if (s.source) |source| {
             try h.open("details", .{});
             try h.element("summary", .{}, "Source");
@@ -591,8 +798,12 @@ fn sidebar(h: *Html, page: Page, found: []const StoryInfo) Error!void {
 }
 
 fn pages(h: *Html, page: Page) Error!void {
-    if (page.book.pages.len == 0) return;
     try h.open("ul", .{ .class = "pages" });
+    try h.open("li", .{});
+    try h.open("a", .{ .href = try page.catalogLink(), .@"aria-current" = if (page.content == .catalog) @as(?[]const u8, "page") else null });
+    try h.text("Components");
+    try h.close("a");
+    try h.close("li");
     for (page.book.pages) |file| {
         const name = try pageName(page.arena, file.path);
         const current = if (page.at) |at| std.mem.eql(u8, std.mem.cutPrefix(u8, at, "page/") orelse "", name) else false;
@@ -711,7 +922,8 @@ test "groups nest, and only the selected story is current" {
     };
     std.mem.sort(StoryInfo, &stories, {}, lessThan);
     const html = try render(state.allocator(), &stories, stories[2]);
-    const start = std.mem.indexOf(u8, html, "<ul>").?;
+    try testing.expect(std.mem.indexOf(u8, html, "<a href=\"/components\">Components</a>") != null);
+    const start = std.mem.indexOf(u8, html, "<ul><li><details open>").?;
     try testing.expectEqualStrings("<ul>" ++
         "<li><details open><summary>Card</summary><ul><li><a class=\"docs\" href=\"/docs/card\">Docs</a></li><li><a href=\"/story/card--a\">A</a></li></ul></details></li>" ++
         "<li><details open><summary>Forms</summary><ul><li><a class=\"docs\" href=\"/docs/forms\">Docs</a></li><li><a href=\"/story/forms--x\">X</a></li>" ++
@@ -726,4 +938,39 @@ test "an empty workshop says what to do" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     try testing.expect(std.mem.indexOf(u8, try render(state.allocator(), &.{}, null), ".stories.zig") != null);
+}
+
+test "the landing and the catalog put each component in a container" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const stories = [_]StoryInfo{
+        .{ .id = "forms-button--primary", .title = "Forms/Button", .name = "Primary" },
+        .{ .id = "layout-card--usual", .title = "Layout/Card", .name = "Usual" },
+    };
+    const files = [_]protocol.File{.{ .path = "src/index.md", .text = "# zbook examples\n\nSmall components that show what a story can do.\n" }};
+    var landing: std.Io.Writer.Allocating = .init(state.allocator());
+    try write(&landing.writer, .{
+        .arena = state.allocator(),
+        .book = .{ .stories = &stories, .pages = &files, .brand = .{ .name = "zbook examples" } },
+        .revision = "1",
+        .at = "page/index",
+        .content = .{ .page = files[0] },
+    });
+    try testing.expect(std.mem.indexOf(u8, landing.written(), "class=\"landing\"") != null);
+    try testing.expect(std.mem.indexOf(u8, landing.written(), "Browse components") != null);
+    try testing.expect(std.mem.indexOf(u8, landing.written(), "class=\"preview\"") != null);
+    try testing.expect(std.mem.indexOf(u8, landing.written(), "/preview/forms-button--primary") != null);
+
+    var listed: std.Io.Writer.Allocating = .init(state.allocator());
+    try write(&listed.writer, .{
+        .arena = state.allocator(),
+        .book = .{ .stories = &stories, .pages = &files, .brand = .{ .name = "zbook examples" } },
+        .revision = "1",
+        .at = "components",
+        .content = .catalog,
+    });
+    try testing.expect(std.mem.indexOf(u8, listed.written(), "Browse the library") != null);
+    try testing.expect(std.mem.indexOf(u8, listed.written(), ">Forms</h2>") != null);
+    try testing.expect(std.mem.indexOf(u8, listed.written(), ">Button</a>") != null);
+    try testing.expect(std.mem.indexOf(u8, listed.written(), "class=\"preview\"") != null);
 }

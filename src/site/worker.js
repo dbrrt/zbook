@@ -44,7 +44,7 @@ addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || !url.search || !url.href.startsWith(root.href)) return;
   const path = "/" + url.href.slice(root.href.length, -url.search.length).replace(/#.*/, "");
-  if (!/^\/(story|grid|preview|html|docs|page|search)(\/|$)/.test(path)) return;
+  if (!/^\/(story|grid|preview|html|docs|page|search|components)(\/|$)/.test(path)) return;
   event.respondWith((async () => {
     const reply = await ask(path + url.search);
     if (reply.location) return Response.redirect(new URL(reply.location, url), 302);

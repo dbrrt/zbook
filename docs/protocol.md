@@ -112,7 +112,8 @@ The index can have `head`, markup for the head of every preview, and `assets`, a
 the renderer runs. zbook serves the files in it under `/assets/`.
 `public` is a directory whose files zbook serves from the root, where it has no page of its own.
 `bundles` is a directory of scripts and styles that the renderer made. zbook serves it under `/_client/`, also on a
-static site. `rendered` can have a `head` too, with markup that this story alone needs, such as its script.
+static site. In `zbook dev` with Bun, that directory can start empty: Bun writes each client bundle when the browser
+asks for it. `rendered` can have a `head` too, with markup that this story alone needs, such as its script.
 If the page has an element with the id `zbook-story`, `zbook test` waits up to 5 seconds until a script sets
 `data-zbook` on the `html` element.
 `brand` is `{"name":"Acme","logo":"logo.svg"}`, where the logo is one of the assets.

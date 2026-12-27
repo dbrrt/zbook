@@ -73,6 +73,11 @@ pub const Project = struct {
 
     /// Builds the stories. What it needs is put into `store`. The caller frees a failure's text.
     pub fn build(p: Project, store: []const u8, mode: Mode) !Result {
+        return p.buildWith(store, mode, false);
+    }
+
+    /// Like `build`. When `hot` is set and the runtime is Bun, the client is bundled on each request.
+    pub fn buildWith(p: Project, store: []const u8, mode: Mode, hot: bool) !Result {
         const runtime = switch (p.language) {
             .zig => return if (try p.buildStep("zbook-stories")) |text| .{ .failed = text } else .{ .built = .{ .file = stories_program } },
             .javascript => |runtime| @tagName(runtime),
@@ -83,7 +88,7 @@ pub const Project = struct {
         p.io.random(&token);
         const directory = try std.fmt.allocPrint(p.gpa, "{s}/build-{x}", .{ store, token });
         errdefer p.gpa.free(directory);
-        const result = std.process.run(p.gpa, p.io, .{ .argv = &.{ runtime, ".zbook/adapter/adapter.mjs", "build", directory, @tagName(mode) } }) catch |e| switch (e) {
+        const result = std.process.run(p.gpa, p.io, .{ .argv = &.{ runtime, ".zbook/adapter/adapter.mjs", "build", directory, @tagName(mode), if (hot) "hot" else "" } }) catch |e| switch (e) {
             error.FileNotFound => {
                 p.gpa.free(directory);
                 return .{ .failed = try std.fmt.allocPrint(p.gpa, "{s} was not found. Install it, or set \"runtime\" in zbook.json to the other one of node and bun.", .{runtime}) };

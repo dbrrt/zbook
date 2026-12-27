@@ -138,7 +138,7 @@
     k: () => step(-1),
     r: () => document.querySelector("#view > header a")?.click(),
     p: () => document.querySelector("#preview")?.focus(),
-    "?": () => document.querySelector(".keys").toggleAttribute("open"),
+    "?": () => document.querySelector(".keys")?.toggleAttribute("open"),
   };
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
@@ -227,6 +227,7 @@
   inspect().catch(() => {});
   for (const name of ["theme", "layout"]) {
     const select = document.getElementById(name);
+    if (!select) continue;
     select.value = localStorage.getItem("zbook:" + name) ?? "";
     select.addEventListener("change", () => {
       remember("zbook:" + name, select.value);
@@ -262,11 +263,24 @@
     });
   }
 
-  // Frames in a text are as high as the story in them.
+  // Frames in a text are as high as the story in them. Collapse first: a story that fills
+  // the frame, as with min-height 100vh, would otherwise grow it on every measurement.
   const fit = (frame) => {
-    const { documentElement: root } = frame.contentDocument;
-    const measure = () => (frame.style.height = Math.min(2000, root.offsetHeight + 2) + "px");
-    new ResizeObserver(measure).observe(root);
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    frame.zbookFit?.disconnect();
+    let busy = false;
+    const measure = () => {
+      if (busy) return;
+      busy = true;
+      frame.style.height = "0px";
+      const height = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
+      frame.style.height = Math.min(2000, height) + "px";
+      busy = false;
+    };
+    frame.zbookFit = new ResizeObserver(measure);
+    frame.zbookFit.observe(doc.documentElement);
+    if (doc.body) frame.zbookFit.observe(doc.body);
     measure();
   };
   for (const frame of document.querySelectorAll(".embedded")) {

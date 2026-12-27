@@ -62,6 +62,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, workshop: *Workshop, options: Opt
     var writer: Pages = .{ .arena = arena, .io = io, .out = out, .index = listed, .renderer = server.rendererOf(&now.build.?.renderer), .variants = &links, .interactive = options.interactive, .failures = &failures };
     inline for (site.files) |file| try write(io, out, "_zbook/" ++ file[0], site.embedded(file[0]));
     try writer.page("/search", "", "search");
+    try writer.page("/components", "", "components");
     for (listed.stories) |s| {
         inline for (.{ "story", "preview", "html" }) |kind| {
             const path = try std.fmt.allocPrint(arena, "/" ++ kind ++ "/{s}", .{s.id});
